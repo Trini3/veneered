@@ -148,7 +148,7 @@ public class VeneerShowcaseGameTest implements FabricClientGameTest {
 		oriented.add(new Object[] {new BlockPos(24, Y, 6), Blocks.OAK_LOG.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.X)});
 		oriented.add(new Object[] {new BlockPos(26, Y, 6), Blocks.OAK_LOG.defaultBlockState()});
 		oriented.add(new Object[] {new BlockPos(28, Y, 6), Blocks.OAK_LOG.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.Z)});
-		oriented.add(new Object[] {new BlockPos(30, Y, 6), Blocks.FURNACE.defaultBlockState().setValue(net.minecraft.world.level.block.FurnaceBlock.FACING, Direction.NORTH)});
+		oriented.add(new Object[] {new BlockPos(30, Y, 6), Blocks.CARVED_PUMPKIN.defaultBlockState().setValue(net.minecraft.world.level.block.CarvedPumpkinBlock.FACING, Direction.NORTH)});
 		oriented.add(new Object[] {new BlockPos(32, Y, 6), Blocks.BIRCH_LOG.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.X)});
 
 		// A room corner (x=24..28, z=20..24): vertical-slab walls with bricks outside and planks inside,

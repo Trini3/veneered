@@ -47,7 +47,7 @@ public class VeneerFullBlock extends Block implements EntityBlock, VeneerHolder 
 	@Override
 	protected void createBlockStateDefinition(net.minecraft.world.level.block.state.StateDefinition.Builder<Block, BlockState> builder) {
 		super.createBlockStateDefinition(builder);
-		builder.add(VeneerProps.LIGHT, VeneerProps.OPAQUE);
+		VeneerProps.addSolid(builder, properties);
 	}
 
 	/** Only hides neighbouring faces and blocks light when the held block would. */

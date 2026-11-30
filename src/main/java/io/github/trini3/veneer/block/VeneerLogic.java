@@ -25,12 +25,19 @@ public final class VeneerLogic {
 
 	/** Can this block be used as a frame's appearance? */
 	public static boolean isValidAppearance(Block block, Level level, BlockPos pos) {
-		if (block.defaultBlockState().isAir() || block instanceof EntityBlock || block instanceof VeneerHolder) {
-			return false;
-		}
-
 		BlockState state = block.defaultBlockState();
-		return state.getRenderShape() == RenderShape.MODEL && state.isCollisionShapeFullBlock(level, pos);
+		return canHold(state) && state.getRenderShape() == RenderShape.MODEL && state.isCollisionShapeFullBlock(level, pos);
+	}
+
+	/**
+	 * The hard rules for what a frame may store, also applied to saved and synced data (commands, NBT editors and
+	 * other mods can write anything). A frame holding another frame crashes clients: its model asks the held frame's
+	 * model for particles and material flags, which looks up the appearance at the same position, which is itself,
+	 * forever. Block entity blocks are refused because their code may expect their own block entity at the frame's
+	 * position.
+	 */
+	public static boolean canHold(BlockState state) {
+		return !state.isAir() && !(state.getBlock() instanceof VeneerHolder) && !(state.getBlock() instanceof EntityBlock);
 	}
 
 	/**
@@ -142,7 +149,7 @@ public final class VeneerLogic {
 
 	/**
 	 * The state the held block would get if the player placed it against the face they clicked, so directional
-	 * blocks keep their orientation: logs follow the clicked face, furnaces and pumpkins face the player, and so on.
+	 * blocks keep their orientation: logs follow the clicked face, carved pumpkins face the player, and so on.
 	 */
 	public static BlockState placementState(Block block, Player player, InteractionHand hand, ItemStack stack, BlockHitResult hit) {
 		BlockState placed = null;

@@ -9,6 +9,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.function.Predicate;
+
+import org.jspecify.annotations.Nullable;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -66,7 +69,13 @@ public class VeneerStressGameTest implements FabricClientGameTest {
 	private static final Block[] WALLS = {Blocks.COBBLESTONE_WALL, Blocks.STONE_BRICK_WALL, Blocks.BRICK_WALL, Blocks.MOSSY_COBBLESTONE_WALL, Blocks.STONE_BRICK_WALL, Blocks.COBBLESTONE_WALL};
 	private static final Block[] FENCES = {Blocks.OAK_FENCE, Blocks.OAK_FENCE, Blocks.SPRUCE_FENCE, Blocks.SPRUCE_FENCE, Blocks.OAK_FENCE, Blocks.SPRUCE_FENCE};
 
-	private record Placement(BlockPos pos, BlockState frame, BlockState content, BlockState vanilla) { }
+	/** Wider mix for the two-tone double vertical slabs: 256 possible pairs, as in a varied real build. */
+	private static final Block[] TWO_TONE = {Blocks.STONE_BRICKS, Blocks.BRICKS, Blocks.OAK_PLANKS, Blocks.SPRUCE_PLANKS,
+			Blocks.BIRCH_PLANKS, Blocks.DARK_OAK_PLANKS, Blocks.QUARTZ_BLOCK, Blocks.SANDSTONE, Blocks.SMOOTH_STONE,
+			Blocks.POLISHED_ANDESITE, Blocks.POLISHED_GRANITE, Blocks.POLISHED_DIORITE, Blocks.DEEPSLATE_BRICKS,
+			Blocks.MUD_BRICKS, Blocks.PRISMARINE_BRICKS, Blocks.END_STONE_BRICKS};
+
+	private record Placement(BlockPos pos, BlockState frame, BlockState content, @Nullable BlockState content2, BlockState vanilla) { }
 
 	private final List<Placement> build = new ArrayList<>();
 	private final StringBuilder report = new StringBuilder();
@@ -78,7 +87,8 @@ public class VeneerStressGameTest implements FabricClientGameTest {
 		}
 
 		plan();
-		line("Veneer stress test: %d frames in an %dx%dx%d region (random 50%% fill, worst case for face culling)", build.size(), SIZE_X, SIZE_Y, SIZE_Z);
+		line("Veneer stress test: %d frames in an %dx%dx%d region (random 50%% fill, worst case for face culling; 1 in 10 a two-tone double vertical slab)",
+				build.size(), SIZE_X, SIZE_Y, SIZE_Z);
 		blockStateCounts();
 
 		try (TestSingleplayerContext sp = context.worldBuilder().create()) {
@@ -101,6 +111,10 @@ public class VeneerStressGameTest implements FabricClientGameTest {
 				for (Placement p : build) {
 					if (level.getBlockEntity(p.pos()) instanceof VeneerBlockEntity be) {
 						be.set(0, p.content());
+
+						if (p.content2() != null) {
+							be.set(1, p.content2());
+						}
 					}
 				}
 			});
@@ -167,6 +181,7 @@ public class VeneerStressGameTest implements FabricClientGameTest {
 					int shape = random.nextInt(20);
 					BlockState frame;
 					BlockState vanilla;
+					BlockState content2 = null;
 
 					if (shape < 8) {
 						frame = VeneerRegistry.FRAME_BLOCK.defaultBlockState();
@@ -180,9 +195,11 @@ public class VeneerStressGameTest implements FabricClientGameTest {
 						frame = VeneerRegistry.FRAME_STAIRS.defaultBlockState().setValue(StairBlock.FACING, facing).setValue(StairBlock.HALF, half);
 						vanilla = STAIRS[c].defaultBlockState().setValue(StairBlock.FACING, facing).setValue(StairBlock.HALF, half);
 					} else if (shape < 16) {
-						// No vanilla vertical slab; compare against a slab, which has the same face count.
-						frame = VeneerRegistry.FRAME_PANEL.defaultBlockState().setValue(VeneerPanelBlock.FACING, facing);
-						vanilla = SLABS[c].defaultBlockState();
+						// Two-tone double vertical slabs from a wider mix. No vanilla equivalent; compare with a full block.
+						content = TWO_TONE[random.nextInt(TWO_TONE.length)].defaultBlockState();
+						content2 = TWO_TONE[random.nextInt(TWO_TONE.length)].defaultBlockState();
+						frame = VeneerRegistry.FRAME_PANEL.defaultBlockState().setValue(VeneerPanelBlock.FACING, facing).setValue(VeneerPanelBlock.DOUBLE, true);
+						vanilla = content;
 					} else if (shape < 18) {
 						frame = VeneerRegistry.FRAME_WALL.defaultBlockState();
 						vanilla = WALLS[c].defaultBlockState();
@@ -191,7 +208,7 @@ public class VeneerStressGameTest implements FabricClientGameTest {
 						vanilla = FENCES[c].defaultBlockState();
 					}
 
-					build.add(new Placement(new BlockPos(x, Y0 + y, z), frame, content, vanilla));
+					build.add(new Placement(new BlockPos(x, Y0 + y, z), frame, content, content2, vanilla));
 				}
 			}
 		}
@@ -255,6 +272,10 @@ public class VeneerStressGameTest implements FabricClientGameTest {
 		ClientLevel level = mc.level;
 		MutableMesh mesh = Renderer.get().mutableMesh();
 		RandomSource random = RandomSource.create();
+		// Models may leave hidden faces for the renderer to cull by each quad's cull face, so drop those here too,
+		// with the same per-block, per-side cache the renderer uses.
+		CullCache cull = new CullCache(level);
+		mesh.emitter().pushTransform(quad -> !cull.test(quad.cullFace()));
 		long best = Long.MAX_VALUE;
 		int quads = 0;
 		int blocks = 0;
@@ -274,8 +295,8 @@ public class VeneerStressGameTest implements FabricClientGameTest {
 				BlockPos immutable = pos.immutable();
 				BlockStateModel model = mc.getModelManager().getBlockStateModelSet().get(state);
 				random.setSeed(state.getSeed(immutable));
-				model.emitQuads(mesh.emitter(), level, immutable, state, random,
-						dir -> dir != null && !Block.shouldRenderFace(state, level.getBlockState(immutable.relative(dir)), dir));
+				cull.reset(state, immutable);
+				model.emitQuads(mesh.emitter(), level, immutable, state, random, cull);
 				quads += mesh.size();
 				blocks++;
 				mesh.clear();
@@ -287,6 +308,45 @@ public class VeneerStressGameTest implements FabricClientGameTest {
 		if (blocks > 0) {
 			line("  %s: meshing %d blocks took %.1f ms on one thread (%.2f us per block, %d quads); a full 16x16x16 section would take ~%.1f ms",
 					label, blocks, best / 1e6, best / 1e3 / blocks, quads, best / 1e6 / blocks * 4096);
+		}
+	}
+
+	/** Which sides of the current block are hidden, each checked at most once (like Indigo's cull cache). */
+	private static final class CullCache implements Predicate<@Nullable Direction> {
+		private final ClientLevel level;
+		private BlockState state;
+		private BlockPos pos;
+		private int checked;
+		private int culled;
+
+		CullCache(ClientLevel level) {
+			this.level = level;
+		}
+
+		void reset(BlockState state, BlockPos pos) {
+			this.state = state;
+			this.pos = pos;
+			checked = 0;
+			culled = 0;
+		}
+
+		@Override
+		public boolean test(@Nullable Direction side) {
+			if (side == null) {
+				return false;
+			}
+
+			int bit = 1 << side.ordinal();
+
+			if ((checked & bit) == 0) {
+				checked |= bit;
+
+				if (!Block.shouldRenderFace(state, level.getBlockState(pos.relative(side)), side)) {
+					culled |= bit;
+				}
+			}
+
+			return (culled & bit) != 0;
 		}
 	}
 
