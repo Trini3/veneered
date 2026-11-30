@@ -30,7 +30,7 @@ Frame Block, Slab, Vertical Slab, Corner Block, Corner Slab, Quarter Slab (a qua
 - **Corner blocks and corner slabs**: split 3/4 and 1/4, with the small quarter pointing toward you when you place it. Stand inside the room when placing a corner and the quarter lands on the inside corner, so it lines up with two-tone vertical-slab walls (outside look in the L, inside look in the quarter).
 - **Checkered frames**: each one is split into half-size cells, and right-clicking a cell fills every cell of that colour. The pattern lines up across neighbouring checkered pieces, and two checkered slabs or vertical slabs together make a checkered block. The **Half-Checkered Frame Block** has one checkered half and one solid half (the solid half uses the same block as the light cells). Its checkered side faces the side you clicked when placing it: up when placed on a floor, down on a ceiling, outward on a wall. An empty checkered frame shows light and dark cells so you can see the pattern.
 
-Directional blocks keep the orientation they'd get if you placed them normally: a log follows the face you click, a furnace or pumpkin faces you. Right-click again with the same block to re-orient it without using another item.
+Directional blocks keep the orientation they'd get if you placed them normally: a log follows the face you click, a carved pumpkin faces you. Right-click again with the same block to re-orient it without using another item.
 
 Doors, trapdoors and fence gates still open with an empty hand (or any item that isn't a block).
 
@@ -39,16 +39,25 @@ Doors, trapdoors and fence gates still open with an empty hand (or any item that
 - No changes to vanilla blocks, models or rendering. Frames are the mod's own blocks, rendered through the Fabric Renderer API (works with Indigo and Sodium's Fabric Renderer API support).
 - One small client-only mixin: it leaves Veneer's own block entities off vanilla's per-frame block entity list, since frames are drawn by the chunk mesh and have nothing to render there. It only skips Veneer block entities and changes nothing for anything else.
 - Vanilla tags are only added to (`replace: false`).
-- Frame block entities never tick. Each one stores two block states (about 5 bytes per frame in the compressed save file).
-- Repainted frame geometry is cached per block state and per combination of held blocks, and tint colours are computed once per block, so meshing a chunk of frames costs about the same as meshing the same vanilla blocks.
-- Light emission is stored in 4 steps (0, 5, 10, 15) to keep the block-state count down.
+- Frame block entities never tick. Each one stores up to two block states, and an empty second slot isn't written at all (under 5 bytes per frame in the compressed save file).
+- Repainted frame geometry is cached per frame block state, per slot and per variant of the held block's model, so a two-tone frame needs one cached mesh per half instead of one per pair of blocks. Tint colours (grass, leaves, and modded blocks that use Fabric's tint factories) are computed once per block, so meshing a chunk of frames costs about the same as meshing the same vanilla blocks.
+- Light emission is stored in 4 steps (0, 5, 10, 15) to keep the block-state count down. Glowing frames, whose light never changes, have no light property at all.
 
 ### Stress test
 
-`VENEER_STRESS=1 ./gradlew runClientGameTest` builds about 64,000 filled frames, measures them, swaps every frame
-for the vanilla block that looks the same and measures again. Results land in `build/run/clientGameTest/veneer-stress.txt`.
-The cost that remains is the one any block entity has: vanilla and Fabric copy a chunk's block entity list each time a
-section of it is rebuilt, so chunks packed with thousands of frames take longer to load and re-mesh than plain blocks.
+`VENEER_STRESS=1 ./gradlew runClientGameTest` builds about 64,000 filled frames (one in ten a two-tone double vertical
+slab from a mix of 16 blocks), measures them, swaps every frame for the closest vanilla block and measures again.
+Results land in `build/run/clientGameTest/veneer-stress.txt`. Its meshing figure drops hidden faces by each quad's cull
+face with a per-side cache, like the renderer, so models that leave culling to the renderer are measured fairly; to
+compare with an older version, copy the current stress test file into that checkout.
+
+The cost that remains is the one any block entity has, and it's on the main thread: each time a section is rebuilt,
+vanilla copies the whole chunk's block entity map for every section around it (`SectionCopy`), and Fabric's block
+entity render data hook scans each neighbouring chunk's map three times with the same bounds
+(`RenderRegionCacheMixin`). In the stress test (about 2,500 frames per chunk) that is roughly 0.5 s of main-thread
+time per arrival, more than loading and meshing the frames themselves, so chunks packed with thousands of frames take
+longer to load and re-mesh than plain blocks. Neither is Veneer code; a mixin could narrow vanilla's copy to the
+section, but that would change vanilla rendering code, so it was left out (2026-11-30).
 
 ## Building
 
@@ -75,10 +84,18 @@ Requires JDK 25.
 - **Checkered models:** generated by `tools/gen_checkered.py`, one model per facing instead of blockstate rotations, because a 90° rotation flips the checker parity and the empty frame's dark cells would stop matching `Checker.slot`. The pattern uses world axes so all checkered pieces line up. Each cell is its own element (4 quads per face instead of 1), a small cost only for these blocks.
 - **GitHub Actions (2026-11-16):** the repo is private, so every minute counts against the account's shared 2,000 free minutes a month. `build.yml` is only a backstop: it runs on pull requests (not drafts, not docs/`tools/`-only), on `v*` tags (creates a release with the jar), and on "Run workflow" (jar artifact kept 3 days). Pushes straight to `veneer` don't run it, so to get a jar, open Actions > Build > Run workflow on `veneer`. One job on `ubuntu-latest`, no matrix, 8 minute timeout, and a newer push cancels the older run. GitHub bills each job rounded up to the whole minute (~1.5 min runs bill 2), so don't split it into more jobs. The Gradle cache is only saved by runs on `veneer` because a PR's own cache is only reusable by that PR. The sources jar is skipped in CI; the 26.x Loom has no `remapSourcesJar` task, so don't add `-x remapSourcesJar`. Keep a $0 Actions budget in billing so overage fails instead of charging.
 - **26.3 data formats:** loot tables use `condition` / `modifier` / `minecraft:match_block`. The older `conditions` / `functions` / `block_state_property` keys are silently ignored.
+- **Frame inside a frame (fixed 2026-11-30):** right-click always refused it, but `/data`, NBT editors, schematics or other mods could still store one, and clients then crashed as soon as they asked its model for particles or material flags (breaking it, walking or landing on it): the held frame's model looks up the appearance at the same position, which is itself, forever. `VeneerLogic.canHold` now guards `VeneerBlockEntity.set` and `loadAdditional`, so saved and synced data is checked on both sides; it refuses block entity blocks too.
+- **Light and opacity after commands and copies (fixed 2026-11-30):** `/setblock` and `/data` with frame data, structure blocks and creative pick-block copies load the data and call `setChanged()` without going through `set()`, so the frame kept `light=0` / `opaque=true` (a copied glowstone frame stayed dark, a copied glass frame hid the faces behind it). `setChanged()` now syncs both, but only for the block entity that is actually at its position, so a stale reference can't put a frame block back.
+- **Frame data format:** `slot0` is always written (air when empty) because vanilla skips empty block entity updates, so clearing a frame would never reach clients. `slot1` is only written when filled, and a missing slot loads as empty, so older and newer versions read each other's saves. In 26.3 `BlockState.CODEC` writes a default state as a plain id (`slot0:"minecraft:stone"`) and other states as `{id:"...",properties:{...}}`, so commands must use that form: `Name` / `Properties` (the chunk palette format) fail to load.
+- **Re-meshing after frame data arrives:** `loadAdditional` only marks the frame dirty when its contents changed and its chunk is already in the client's chunk cache. Check that with `level.getChunkSource().hasChunk(x, z)`: `ClientLevel.hasChunk` always returns true. Frames that arrive inside a chunk packet are meshed with the whole chunk anyway, so marking 27 sections per frame there only slowed down loading.
+- **Frame render cache:** each slot reseeds the random with the held block's own `getSeed(pos)` before picking its model parts, so a half shows the same variant (rotated grass, mirrored stone) the real block would at that spot, and `materialFlags` must reseed the same way or the renderer can skip a layer the quads use. Caches are per slot and keyed by the exact parts (by identity). The old per-pair cache was wiped whenever it reached 64 entries, so a varied build kept rebuilding it; `RecentCache` keeps recently used entries instead. Tint isn't baked in: cached quads carry tint index + 1 as their quad tag and a `QuadTransform` applies the held block's colour per position, vanilla tint sources first, then Fabric's `BlockColorRegistry` factories (the same order as Indigo).
+- **Leaves in frames:** with Cutout Leaves off, vanilla draws leaves opaque (`ModelBlockRenderer.forceOpaque`). Frames holding leaves now do the same, like Fabric's default `emitQuads`.
+- **Glowing frames have no `light` property** (`VeneerProps.fixedLight`, 522 fewer block states). Existing worlds load fine because unknown properties in saved block states are ignored, but a command naming `light=` on a glowing frame now fails.
 
 ## Automated test
 
 `./gradlew runClientGameTest` starts a real client, places every frame shape, fills them (including a real
-right-click and sneak-right-click), checks the data syncs to the client and that breaking a frame drops its block,
-then saves screenshots to `build/run/clientGameTest/screenshots`. On a headless Linux box, run it under
-`xvfb-run` with Mesa's Vulkan driver (`mesa-vulkan-drivers`) installed.
+right-click and sneak-right-click), checks the data syncs to the client, that saved or synced data can't put a frame
+inside a frame, and that breaking a frame drops its block, then saves screenshots to
+`build/run/clientGameTest/screenshots`. On a headless Linux box, run it under `xvfb-run` with Mesa's Vulkan driver
+(`mesa-vulkan-drivers`) installed.

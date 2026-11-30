@@ -4,7 +4,9 @@ import java.util.List;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -13,6 +15,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.level.storage.TagValueInput;
 
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -116,6 +119,7 @@ public class VeneerClientGameTest implements FabricClientGameTest {
 			context.waitTicks(5);
 			context.getInput().releaseShift();
 			assertSlot(sp, clickPos, 0, null);
+			context.waitFor(client -> client.level.getBlockEntity(clickPos) instanceof VeneerBlockEntity be && be.getRenderData() == null, 100);
 
 			// Directional blocks keep the orientation they'd get when placed: clicking the north face with a log
 			// gives a north-south (Z axis) log.
@@ -425,8 +429,105 @@ public class VeneerClientGameTest implements FabricClientGameTest {
 				if (emission != 15 || emptyEmission != 15) {
 					throw new AssertionError("Glowing frames should emit 15 (filled with dirt: " + emission + ", empty: " + emptyEmission + ")");
 				}
+
+				// Their light never changes, so they skip the LIGHT property (a quarter of the block states).
+				BlockState glowingStairs = VeneerRegistry.GLOWING_FRAME_STAIRS.defaultBlockState();
+
+				if (glowingStairs.hasProperty(VeneerProps.LIGHT) || !glowingStairs.hasProperty(VeneerProps.OPAQUE)
+						|| !VeneerRegistry.FRAME_STAIRS.defaultBlockState().hasProperty(VeneerProps.LIGHT)) {
+					throw new AssertionError("Glowing frames should have OPAQUE but no LIGHT property: " + glowingStairs);
+				}
 			});
 			assertSlot(sp, panePos, 0, Blocks.GLASS);
+
+			// --- 8. Saved and synced data is checked like a right-click would be ---
+			BlockPos dataPos = new BlockPos(14, Y, -4);
+			setBlock(sp, dataPos, VeneerRegistry.FRAME_BLOCK.defaultBlockState());
+			fill(sp, dataPos, Blocks.STONE, null);
+			context.waitFor(client -> client.level.getBlockEntity(dataPos) instanceof VeneerBlockEntity be && be.getRenderData() != null, 100);
+			// A frame inside a frame would crash every client that renders it, and commands or NBT editors can write
+			// one. The glass in the other slot shows the command's data did load.
+			sp.getServer().runCommand("data merge block 14 %d -4 {slot0:\"veneer:frame_block\",slot1:\"minecraft:glass\"}".formatted(Y));
+			context.waitFor(client -> client.level.getBlockEntity(dataPos) instanceof VeneerBlockEntity be && be.getRenderData() instanceof Appearance a
+					&& a.primary() == null && a.secondary() == Blocks.GLASS.defaultBlockState(), 100);
+			// Block entity blocks (here a chest) are refused too.
+			sp.getServer().runCommand("data merge block 14 %d -4 {slot1:\"minecraft:chest\"}".formatted(Y));
+			context.waitFor(client -> client.level.getBlockEntity(dataPos) instanceof VeneerBlockEntity be && be.getRenderData() == null, 100);
+			sp.getServer().runOnServer(server -> {
+				ServerLevel level = sp.getConnection().getServerLevel();
+
+				if (!(level.getBlockEntity(dataPos) instanceof VeneerBlockEntity be)) {
+					throw new AssertionError("No frame block entity at " + dataPos);
+				}
+
+				if (!be.isEmpty()) {
+					throw new AssertionError("Loading accepted a frame or a chest: " + be.get(0) + ", " + be.get(1));
+				}
+
+				be.set(0, VeneerRegistry.FRAME_SLAB.defaultBlockState());
+				be.set(1, Blocks.FURNACE.defaultBlockState());
+
+				if (!be.isEmpty()) {
+					throw new AssertionError("set() accepted a frame or a furnace: " + be.get(0) + ", " + be.get(1));
+				}
+
+				// Slot 0 is always written (an empty update would never reach clients); an empty slot 1 is left out.
+				var registries = level.registryAccess();
+				CompoundTag empty = be.saveCustomOnly(registries);
+				be.set(0, Blocks.DIRT.defaultBlockState());
+				CompoundTag single = be.saveCustomOnly(registries);
+				be.set(1, Blocks.GLASS.defaultBlockState());
+				CompoundTag both = be.saveCustomOnly(registries);
+
+				if (!empty.contains("slot0") || empty.contains("slot1") || single.contains("slot1") || !both.contains("slot1")) {
+					throw new AssertionError("Unexpected saved data: empty " + empty + ", one slot " + single + ", two slots " + both);
+				}
+
+				// Loading gives the same contents back, and a missing slot 1 loads as empty.
+				be.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, single));
+
+				if (be.get(0) != Blocks.DIRT.defaultBlockState() || be.get(1) != null) {
+					throw new AssertionError("Loading " + single + " gave " + be.get(0) + ", " + be.get(1));
+				}
+
+				be.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, both));
+
+				if (be.get(0) != Blocks.DIRT.defaultBlockState() || be.get(1) != Blocks.GLASS.defaultBlockState()) {
+					throw new AssertionError("Loading " + both + " gave " + be.get(0) + ", " + be.get(1));
+				}
+
+				be.set(0, null);
+				be.set(1, null);
+				level.setBlockAndUpdate(dataPos, Blocks.AIR.defaultBlockState());
+			});
+
+			// Frame data set by /setblock or /data (and by block items carrying it, like creative pick-block copies)
+			// updates light and opacity too, not only a right-click.
+			sp.getServer().runCommand("setblock 14 %d -4 veneer:frame_block{slot0:\"minecraft:glowstone\"}".formatted(Y));
+			context.waitTicks(2);
+			sp.getServer().runOnServer(server -> {
+				BlockState copied = sp.getConnection().getServerLevel().getBlockState(dataPos);
+
+				if (copied.getLightEmission() != 15) {
+					throw new AssertionError("A frame given glowstone by /setblock should glow: " + copied);
+				}
+			});
+			sp.getServer().runCommand("data merge block 14 %d -4 {slot0:\"minecraft:glass\"}".formatted(Y));
+			context.waitTicks(2);
+			sp.getServer().runOnServer(server -> {
+				ServerLevel level = sp.getConnection().getServerLevel();
+				BlockState merged = level.getBlockState(dataPos);
+
+				if (merged.getLightEmission() != 0 || merged.getValue(VeneerProps.OPAQUE)) {
+					throw new AssertionError("A frame given glass by /data should be dark and see-through: " + merged);
+				}
+
+				if (level.getBlockEntity(dataPos) instanceof VeneerBlockEntity be) {
+					be.set(0, null);
+				}
+
+				level.setBlockAndUpdate(dataPos, Blocks.AIR.defaultBlockState());
+			});
 
 			// --- 7. Checkered frames ---
 			checkCheckerSlots();
