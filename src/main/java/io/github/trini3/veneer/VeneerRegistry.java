@@ -89,7 +89,7 @@ public final class VeneerRegistry {
 	}
 
 	private static BlockBehaviour.Properties glowing(BlockBehaviour.Properties properties) {
-		return properties.lightLevel(state -> 15);
+		return VeneerProps.fixedLight(properties, 15);
 	}
 
 	private static Block register(String name, Function<BlockBehaviour.Properties, Block> factory, BlockBehaviour.Properties properties) {

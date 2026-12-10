@@ -1,21 +1,24 @@
 package io.github.trini3.veneer.client;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
 import org.jspecify.annotations.Nullable;
 
 import org.joml.Vector3fc;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
+import net.minecraft.client.renderer.block.ModelBlockRenderer;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.client.resources.model.sprite.Material;
@@ -29,8 +32,12 @@ import net.fabricmc.fabric.api.blockgetter.v2.FabricBlockGetter;
 import net.fabricmc.fabric.api.client.renderer.v1.Renderer;
 import net.fabricmc.fabric.api.client.renderer.v1.mesh.Mesh;
 import net.fabricmc.fabric.api.client.renderer.v1.mesh.MutableMesh;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.MutableQuadView;
 import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadEmitter;
+import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadTransform;
 import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadView;
+import net.fabricmc.fabric.api.client.rendering.v1.BlockColorRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.BlockTintsFactory;
 
 import io.github.trini3.veneer.block.Appearance;
 import io.github.trini3.veneer.block.VeneerHolder;
@@ -39,27 +46,77 @@ import io.github.trini3.veneer.block.VeneerHolder;
  * Renders a frame. The frame's own model supplies the shape (stairs, door, slab...). When the frame holds an
  * appearance, every face of that shape is repainted with the matching face of the held block: same texture,
  * same tint, same render layer, with UVs projected from the face's position so textures line up across blocks.
+ *
+ * <p>The frame's faces are split by appearance slot once per block state. Each slot's repainted faces are cached per
+ * held model (exact parts, so per random variant) and reused by every frame showing the same thing; only the tint is
+ * applied per block. Caching per slot instead of per combination keeps two-tone frames cheap: a stone/grass double
+ * slab needs 4 + 4 cached meshes for all their variants, not 4 x 4.
  */
 public final class VeneerBlockStateModel implements BlockStateModel {
 	private static final float INSET = 0.001F;
+	private static final int SLOTS = 2;
+	/** Repainted slot meshes kept per frame block state (young generation; see {@link RecentCache}). */
+	private static final int CACHE_CAPACITY = 128;
 
 	private final BlockStateModel frame;
 	private final VeneerHolder holder;
-	private volatile @Nullable Mesh frameMesh;
-	private final Map<RepaintKey, Mesh> repaints = new ConcurrentHashMap<>();
+	/** The block state this model was baked for; its geometry and slot layout are computed for this state. */
+	private final BlockState frameState;
+	/** The frame's own quads, split by the slot each face belongs to. Built on first use. */
+	private volatile Mesh @Nullable [] slotFaces;
+	/** Created on first use: most frame states never render with contents. */
+	private volatile @Nullable RecentCache<PartsKey, Repainted> repaints;
 
-	/** Repainted geometry is cached per combination of held models; a build rarely shows more than a few dozen. */
-	private static final int MAX_REPAINTS = 64;
+	public VeneerBlockStateModel(BlockStateModel frame, VeneerHolder holder, BlockState frameState) {
+		this.frame = frame;
+		this.holder = holder;
+		this.frameState = frameState;
+	}
 
-	private record RepaintKey(@Nullable List<BlockStateModelPart> primary, @Nullable List<BlockStateModelPart> secondary) {
-		@Nullable List<BlockStateModelPart> get(int slot) {
-			return slot == 0 ? primary : secondary;
+	/**
+	 * A slot and exactly which held model parts it shows. Parts are compared by identity: they are baked once per
+	 * resource reload and shared by every block using them, and this doesn't rely on modded parts' equals/hashCode.
+	 */
+	private static final class PartsKey {
+		private final int slot;
+		private final List<BlockStateModelPart> parts;
+		private final int hash;
+
+		PartsKey(int slot, List<BlockStateModelPart> parts) {
+			this.slot = slot;
+			this.parts = parts;
+			int hash = slot;
+
+			for (int i = 0; i < parts.size(); i++) {
+				hash = 31 * hash + System.identityHashCode(parts.get(i));
+			}
+
+			this.hash = hash;
+		}
+
+		@Override
+		public int hashCode() {
+			return hash;
+		}
+
+		@Override
+		public boolean equals(Object o) {
+			if (!(o instanceof PartsKey other) || other.hash != hash || other.slot != slot || other.parts.size() != parts.size()) {
+				return false;
+			}
+
+			for (int i = 0; i < parts.size(); i++) {
+				if (other.parts.get(i) != parts.get(i)) {
+					return false;
+				}
+			}
+
+			return true;
 		}
 	}
 
-	public VeneerBlockStateModel(BlockStateModel frame, VeneerHolder holder) {
-		this.frame = frame;
-		this.holder = holder;
+	/** One slot's faces repainted with a held model. Tinted quads carry their tint index + 1 as the quad tag. */
+	private record Repainted(Mesh mesh, boolean tinted) {
 	}
 
 	private static @Nullable Appearance appearance(BlockAndTintGetter level, BlockPos pos) {
@@ -68,20 +125,6 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 
 	private static BlockStateModel modelOf(BlockState state) {
 		return Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(state);
-	}
-
-	/** The frame's geometry never changes for a given block state, so capture it once with no culling applied. */
-	private Mesh frameMesh(BlockAndTintGetter level, BlockPos pos, BlockState state, RandomSource random) {
-		Mesh mesh = frameMesh;
-
-		if (mesh == null) {
-			MutableMesh mutable = Renderer.get().mutableMesh();
-			frame.emitQuads(mutable.emitter(), level, pos, state, random, face -> false);
-			mesh = mutable.immutableCopy();
-			frameMesh = mesh;
-		}
-
-		return mesh;
 	}
 
 	@Override
@@ -93,99 +136,124 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 			return;
 		}
 
-		// The repainted geometry depends only on this frame state and the held models' parts, so it is built once
-		// per combination and reused by every frame showing the same thing. Only tint is applied per block.
-		RepaintKey key = new RepaintKey(parts(appearance.primary(), random), parts(appearance.secondary(), random));
-		Mesh repainted = repaints.get(key);
+		Mesh[] faces = slotFaces(level, pos, random);
 
-		if (repainted == null) {
-			repainted = repaint(level, pos, state, random, key);
+		for (int slot = 0; slot < SLOTS; slot++) {
+			Mesh bare = faces[slot];
 
-			if (repaints.size() >= MAX_REPAINTS) {
-				repaints.clear();
+			if (bare.size() == 0) {
+				continue; // most shapes only have slot 0
 			}
 
-			repaints.put(key, repainted);
+			BlockState held = appearance.get(slot);
+
+			if (held == null) {
+				bare.outputTo(emitter); // this half is still empty: show the bare frame
+				continue;
+			}
+
+			Repainted repainted = repainted(slot, bare, held, pos, random);
+			boolean opaqueLeaves = ModelBlockRenderer.forceOpaque(Minecraft.getInstance().options.cutoutLeaves().get(), held);
+
+			if (!repainted.tinted() && !opaqueLeaves) {
+				repainted.mesh().outputTo(emitter);
+				continue;
+			}
+
+			emitter.pushTransform(new HeldQuadTransform(held, level, pos, cullTest, opaqueLeaves));
+
+			try {
+				repainted.mesh().outputTo(emitter);
+			} finally {
+				emitter.popTransform();
+			}
 		}
-
-		int[][] tints = new int[2][];
-
-		repainted.forEach(quad -> {
-			Direction cull = quad.cullFace();
-
-			if (cull != null && cullTest.test(cull)) {
-				return;
-			}
-
-			emitter.copyFrom(quad);
-			int tag = quad.tag();
-
-			if (tag != 0) {
-				int slot = (tag >>> 16) - 1;
-				emitter.multiplyColor(tint(tints, slot, tag & 0xFFFF, appearance.get(slot), level, pos));
-				emitter.tag(0);
-			}
-
-			emitter.emit();
-		});
 	}
 
-	private static @Nullable List<BlockStateModelPart> parts(@Nullable BlockState held, RandomSource random) {
-		if (held == null) {
-			return null;
+	/** The frame's geometry never changes for its block state, so capture it once with no culling applied. */
+	private Mesh[] slotFaces(BlockAndTintGetter level, BlockPos pos, RandomSource random) {
+		Mesh[] faces = slotFaces;
+
+		if (faces == null) {
+			MutableMesh all = Renderer.get().mutableMesh();
+			frame.emitQuads(all.emitter(), level, pos, frameState, random, face -> false);
+			MutableMesh[] split = {Renderer.get().mutableMesh(), Renderer.get().mutableMesh()};
+
+			all.forEach(quad -> {
+				Direction face = quad.lightFace();
+				int slot = holder.slotForPoint(frameState,
+						centerX(quad) - face.getStepX() * 0.01F,
+						centerY(quad) - face.getStepY() * 0.01F,
+						centerZ(quad) - face.getStepZ() * 0.01F) == 1 ? 1 : 0;
+				split[slot].emitter().copyFrom(quad).emit();
+			});
+
+			faces = new Mesh[] {split[0].immutableCopy(), split[1].immutableCopy()};
+			slotFaces = faces;
 		}
 
+		return faces;
+	}
+
+	private Repainted repainted(int slot, Mesh bare, BlockState held, BlockPos pos, RandomSource random) {
+		// Seed the way vanilla seeds the held block at this position, so each slot shows the same random variant
+		// (rotated grass, mirrored stone) as the real block would, whatever the other slot holds.
+		random.setSeed(held.getSeed(pos));
 		List<BlockStateModelPart> parts = new ArrayList<>(1);
 		modelOf(held).collectParts(random, parts);
-		return parts;
+		PartsKey key = new PartsKey(slot, parts);
+		RecentCache<PartsKey, Repainted> cache = repaints;
+
+		if (cache == null) {
+			repaints = cache = new RecentCache<>(CACHE_CAPACITY);
+		}
+
+		Repainted repainted = cache.get(key);
+
+		if (repainted == null) {
+			repainted = repaint(bare, parts);
+			cache.put(key, repainted);
+		}
+
+		return repainted;
 	}
 
-	/** Repaints every frame quad with the held blocks' matching faces. Tinted quads are tagged with slot and tint index. */
-	private Mesh repaint(BlockAndTintGetter level, BlockPos pos, BlockState state, RandomSource random, RepaintKey key) {
+	/** Repaints one slot's frame faces with the held model's matching faces. */
+	private static Repainted repaint(Mesh bare, List<BlockStateModelPart> parts) {
 		MutableMesh mesh = Renderer.get().mutableMesh();
 		QuadEmitter emitter = mesh.emitter();
+		boolean[] tinted = {false};
 
-		frameMesh(level, pos, state, random).forEach(quad -> {
+		bare.forEach(quad -> {
 			Direction face = quad.lightFace();
-			int slot = holder.slotForPoint(state,
-					centerX(quad) - face.getStepX() * 0.01F,
-					centerY(quad) - face.getStepY() * 0.01F,
-					centerZ(quad) - face.getStepZ() * 0.01F);
-			List<BlockStateModelPart> parts = key.get(slot);
-
-			if (parts == null) {
-				// This half is still empty: show the bare frame.
-				emitter.copyFrom(quad);
-				emitter.emit();
-				return;
-			}
-
 			boolean emitted = false;
 
 			for (BlockStateModelPart part : parts) {
 				for (BakedQuad heldQuad : part.getQuads(face)) {
-					emitRepainted(emitter, quad, face, heldQuad, slot);
+					tinted[0] |= emitRepainted(emitter, quad, face, heldQuad);
 					emitted = true;
 				}
 
 				for (BakedQuad heldQuad : part.getQuads(null)) {
 					if (heldQuad.direction() == face) {
-						emitRepainted(emitter, quad, face, heldQuad, slot);
+						tinted[0] |= emitRepainted(emitter, quad, face, heldQuad);
 						emitted = true;
 					}
 				}
 			}
 
 			if (!emitted) {
+				// The held model has nothing on this side (or no parts at all): keep the bare frame face.
 				emitter.copyFrom(quad);
 				emitter.emit();
 			}
 		});
 
-		return mesh.immutableCopy();
+		return new Repainted(mesh.immutableCopy(), tinted[0]);
 	}
 
-	private static void emitRepainted(QuadEmitter emitter, QuadView shape, Direction face, BakedQuad source, int slot) {
+	/** Emits {@code source} reshaped onto {@code shape}. Returns whether the quad needs the held block's tint. */
+	private static boolean emitRepainted(QuadEmitter emitter, QuadView shape, Direction face, BakedQuad source) {
 		// Start from the held block's quad to inherit its material (render layer, atlas, emissive, shading)...
 		emitter.fromBakedQuad(source);
 
@@ -254,53 +322,96 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 			emitter.uv(i, Mth.clamp(u, minSpriteU, maxSpriteU), Mth.clamp(v, minSpriteV, maxSpriteV));
 		}
 
-		// The renderer would tint using the frame's block colors. Tag the quad so the held block's tint (grass,
-		// leaves) can be applied per position when the cached quad is emitted.
+		// The renderer would tint using the frame's block colors. Tag the quad instead, so the held block's tint
+		// (grass, leaves) can be applied per position when the cached quad is emitted (see HeldQuadTransform).
 		int tintIndex = source.materialInfo().tintIndex();
-
-		if (tintIndex >= 0) {
-			emitter.tintIndex(-1);
-			emitter.tag(((slot + 1) << 16) | (tintIndex & 0xFFFF));
-		} else {
-			emitter.tag(0);
-		}
-
+		boolean tinted = tintIndex >= 0;
+		emitter.tintIndex(-1);
+		emitter.tag(tinted ? tintIndex + 1 : 0);
 		emitter.emit();
+		return tinted;
 	}
 
-	/** Tint colour for a slot and tint index, computed at most once per block. */
-	private static int tint(int[][] tints, int slot, int tintIndex, @Nullable BlockState held, BlockAndTintGetter level, BlockPos pos) {
-		if (held == null) {
-			return -1;
+	/**
+	 * Applied while a slot's cached quads are emitted: gives tagged quads the held block's tint at this position (each
+	 * colour computed at most once per block) and renders leaves opaque when the Cutout Leaves option is off, as
+	 * vanilla does for real leaves. Faces about to be culled are dropped first so they skip the colour work.
+	 */
+	private static final class HeldQuadTransform implements QuadTransform {
+		private static final int UNKNOWN = Integer.MIN_VALUE; // never a result: every colour has alpha 0xFF
+
+		private final BlockState held;
+		private final BlockAndTintGetter level;
+		private final BlockPos pos;
+		private final Predicate<@Nullable Direction> cullTest;
+		private final boolean opaque;
+		private int[] colors = new int[0];
+		private @Nullable IntArrayList factoryColors;
+
+		HeldQuadTransform(BlockState held, BlockAndTintGetter level, BlockPos pos, Predicate<@Nullable Direction> cullTest, boolean opaque) {
+			this.held = held;
+			this.level = level;
+			this.pos = pos;
+			this.cullTest = cullTest;
+			this.opaque = opaque;
 		}
 
-		if (tints[slot] == null || tintIndex >= tints[slot].length) {
-			int[] grown = new int[Math.max(tintIndex + 1, 2)];
-			java.util.Arrays.fill(grown, Integer.MIN_VALUE);
+		@Override
+		public boolean transform(MutableQuadView quad) {
+			Direction cull = quad.cullFace();
 
-			if (tints[slot] != null) {
-				System.arraycopy(tints[slot], 0, grown, 0, tints[slot].length);
+			if (cull != null && cullTest.test(cull)) {
+				return false;
 			}
 
-			tints[slot] = grown;
+			int tag = quad.tag();
+
+			if (tag != 0) {
+				quad.multiplyColor(color(tag - 1));
+				quad.tag(0);
+			}
+
+			if (opaque) {
+				quad.chunkLayer(ChunkSectionLayer.SOLID);
+			}
+
+			return true;
 		}
 
-		if (tints[slot][tintIndex] == Integer.MIN_VALUE) {
-			tints[slot][tintIndex] = tint(held, level, pos, tintIndex);
+		private int color(int tintIndex) {
+			if (tintIndex >= colors.length) {
+				int oldLength = colors.length;
+				colors = Arrays.copyOf(colors, tintIndex + 1);
+				Arrays.fill(colors, oldLength, colors.length, UNKNOWN);
+			}
+
+			if (colors[tintIndex] == UNKNOWN) {
+				colors[tintIndex] = computeColor(tintIndex);
+			}
+
+			return colors[tintIndex];
 		}
 
-		return tints[slot][tintIndex];
-	}
+		/** Same lookup order as Fabric's renderer: vanilla tint sources first, then Fabric's tint factory for the block. */
+		private int computeColor(int tintIndex) {
+			List<BlockTintSource> sources = Minecraft.getInstance().getBlockColors().getTintSources(held);
 
-	private static int tint(BlockState held, BlockAndTintGetter level, BlockPos pos, int tintIndex) {
-		List<BlockTintSource> sources = Minecraft.getInstance().getBlockColors().getTintSources(held);
+			if (!sources.isEmpty()) {
+				BlockTintSource source = tintIndex < sources.size() ? sources.get(tintIndex) : null;
+				return source == null ? -1 : 0xFF000000 | source.colorInWorld(held, level, pos);
+			}
 
-		if (tintIndex >= sources.size()) {
-			return -1;
+			if (factoryColors == null) {
+				factoryColors = new IntArrayList();
+				BlockTintsFactory factory = BlockColorRegistry.getFactory(held);
+
+				if (factory != null) {
+					factory.collect(held, level, pos, factoryColors);
+				}
+			}
+
+			return tintIndex < factoryColors.size() ? 0xFF000000 | factoryColors.getInt(tintIndex) : -1;
 		}
-
-		BlockTintSource source = sources.get(tintIndex);
-		return source == null ? -1 : 0xFF000000 | source.colorInWorld(held, level, pos);
 	}
 
 	private static float projU(Direction face, float x, float y, float z) {
@@ -334,6 +445,7 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 
 	@Override
 	public @Nullable Object createGeometryKey(BlockAndTintGetter level, BlockPos pos, BlockState state, RandomSource random) {
+		// The output depends on block entity data and, for tinted contents, on biome colours at this position.
 		return null;
 	}
 
@@ -359,10 +471,11 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 		Appearance appearance = appearance(level, pos);
 
 		if (appearance != null) {
-			for (int slot = 0; slot < 2; slot++) {
+			for (int slot = 0; slot < SLOTS; slot++) {
 				BlockState held = appearance.get(slot);
 
 				if (held != null) {
+					random.setSeed(held.getSeed(pos)); // the same variant emitQuads picks
 					flags |= modelOf(held).materialFlags(level, pos, held, random);
 				}
 			}
