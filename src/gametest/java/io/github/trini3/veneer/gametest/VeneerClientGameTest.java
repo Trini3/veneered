@@ -334,9 +334,9 @@ public class VeneerClientGameTest implements FabricClientGameTest {
 			sp.getServer().runOnServer(server -> {
 				// Loot tables: only the lower door half drops the door, and a double slab drops two slabs.
 				ServerLevel level = sp.getConnection().getServerLevel();
-				var upperDrops = Block.getDrops(level.getBlockState(creativePos.above()), level, creativePos.above(), level.getBlockEntity(creativePos.above()));
-				var lowerDrops = Block.getDrops(level.getBlockState(creativePos), level, creativePos, level.getBlockEntity(creativePos));
-				var slabDrops = Block.getDrops(VeneerRegistry.FRAME_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.DOUBLE), level, creativePos, null);
+				var upperDrops = Block.getDrops(level.getBlockState(creativePos.above()), level, creativePos.above(), level.getBlockEntity(creativePos.above()), null, ItemStack.EMPTY);
+				var lowerDrops = Block.getDrops(level.getBlockState(creativePos), level, creativePos, level.getBlockEntity(creativePos), null, ItemStack.EMPTY);
+				var slabDrops = Block.getDrops(VeneerRegistry.FRAME_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.DOUBLE), level, creativePos, null, null, ItemStack.EMPTY);
 
 				if (!upperDrops.isEmpty() || lowerDrops.size() != 1 || slabDrops.size() != 1 || slabDrops.getFirst().getCount() != 2) {
 					throw new AssertionError("Unexpected loot: upper door " + upperDrops + ", lower door " + lowerDrops + ", double slab " + slabDrops);
@@ -535,8 +535,8 @@ public class VeneerClientGameTest implements FabricClientGameTest {
 				ServerLevel level = sp.getConnection().getServerLevel();
 				BlockState slab = VeneerRegistry.CHECKERED_FRAME_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.DOUBLE);
 				BlockState panel = VeneerRegistry.CHECKERED_FRAME_PANEL.defaultBlockState().setValue(VeneerPanelBlock.DOUBLE, true);
-				int slabDrops = Block.getDrops(slab, level, BlockPos.ZERO, null).stream().mapToInt(ItemStack::getCount).sum();
-				int panelDrops = Block.getDrops(panel, level, BlockPos.ZERO, null).stream().mapToInt(ItemStack::getCount).sum();
+				int slabDrops = Block.getDrops(slab, level, BlockPos.ZERO, null, null, ItemStack.EMPTY).stream().mapToInt(ItemStack::getCount).sum();
+				int panelDrops = Block.getDrops(panel, level, BlockPos.ZERO, null, null, ItemStack.EMPTY).stream().mapToInt(ItemStack::getCount).sum();
 
 				if (slabDrops != 2 || panelDrops != 2) {
 					throw new AssertionError("Double checkered slab/vertical slab should drop 2, got " + slabDrops + " and " + panelDrops);

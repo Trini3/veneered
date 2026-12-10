@@ -301,8 +301,8 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 		float du2 = UVPair.unpackU(t2) - u0, dv2 = UVPair.unpackV(t2) - v0;
 
 		for (int i = 0; i < 4; i++) {
-			float pu = Mth.clamp(projU(face, shape.x(i), shape.y(i), shape.z(i)) - shiftU, 0, 1);
-			float pv = Mth.clamp(projV(face, shape.x(i), shape.y(i), shape.z(i)) - shiftV, 0, 1);
+			float pu = Math.clamp(projU(face, shape.x(i), shape.y(i), shape.z(i)) - shiftU, 0.0F, 1.0F);
+			float pv = Math.clamp(projV(face, shape.x(i), shape.y(i), shape.z(i)) - shiftV, 0.0F, 1.0F);
 			float u;
 			float v;
 
@@ -319,7 +319,7 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 				v = Mth.lerp(pv, sprite.getV0(), sprite.getV1());
 			}
 
-			emitter.uv(i, Mth.clamp(u, minSpriteU, maxSpriteU), Mth.clamp(v, minSpriteV, maxSpriteV));
+			emitter.uv(i, Math.clamp(u, minSpriteU, maxSpriteU), Math.clamp(v, minSpriteV, maxSpriteV));
 		}
 
 		// The renderer would tint using the frame's block colors. Tag the quad instead, so the held block's tint

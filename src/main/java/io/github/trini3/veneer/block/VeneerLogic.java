@@ -1,8 +1,12 @@
 package io.github.trini3.veneer.block;
 
+import java.util.Optional;
+
 import org.jspecify.annotations.Nullable;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Prediction;
 import net.minecraft.world.InteractionHand;
@@ -15,6 +19,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.sounds.BlockSoundSet;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 
@@ -79,7 +84,8 @@ public final class VeneerLogic {
 
 			frame.set(slot, appearance);
 			holder.onAppearanceChanged(level, pos, state, slot);
-			level.playSound(null, pos, appearance.getSoundType().getPlaceSound(), SoundSource.BLOCKS, 1.0F, 0.8F);
+			BlockSoundSet sounds = appearance.getSounds(level);
+			playBlockSound(level, pos, sounds, sounds.placeSound());
 		}
 
 		return InteractionResult.SUCCESS;
@@ -114,10 +120,19 @@ public final class VeneerLogic {
 
 			frame.set(slot, null);
 			holder.onAppearanceChanged(level, pos, state, slot);
-			level.playSound(null, pos, current.getSoundType().getBreakSound(), SoundSource.BLOCKS, 1.0F, 0.8F);
+			BlockSoundSet sounds = current.getSounds(level);
+			playBlockSound(level, pos, sounds, sounds.breakSound());
 		}
 
 		return InteractionResult.SUCCESS;
+	}
+
+	/**
+	 * Plays a held block's place or break sound at vanilla's volume and pitch. Since 26.4 block sounds are data-driven
+	 * sound sets looked up through the level, and a set may leave a sound out.
+	 */
+	private static void playBlockSound(Level level, BlockPos pos, BlockSoundSet sounds, Optional<Holder<SoundEvent>> sound) {
+		sound.ifPresent(s -> level.playSound(null, pos, s, SoundSource.BLOCKS, (sounds.volume() + 1.0F) / 2.0F, sounds.pitch() * 0.8F));
 	}
 
 	/** Hit position relative to the block, nudged slightly inside along the clicked face. */
