@@ -4,7 +4,6 @@ import org.jspecify.annotations.Nullable;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.util.Mth;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockBehaviour;
@@ -44,8 +43,8 @@ public class VeneerVerticalQuarterBlock extends VeneerShapeBlock {
 	public @Nullable BlockState getStateForPlacement(BlockPlaceContext context) {
 		BlockPos pos = context.getClickedPos();
 		var loc = context.getClickLocation();
-		double x = Mth.clamp(loc.x - pos.getX(), 0, 1);
-		double z = Mth.clamp(loc.z - pos.getZ(), 0, 1);
+		double x = Math.clamp(loc.x - pos.getX(), 0.0, 1.0);
+		double z = Math.clamp(loc.z - pos.getZ(), 0.0, 1.0);
 		return defaultBlockState().setValue(FACING, quarterAt(x, z));
 	}
 }

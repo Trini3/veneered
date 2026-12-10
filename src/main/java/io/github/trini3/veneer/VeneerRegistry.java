@@ -45,10 +45,10 @@ public final class VeneerRegistry {
 	public static final Block FRAME_WALL = register("frame_wall", VeneerWallBlock::new, props(Blocks.OAK_PLANKS).forceSolidOn());
 	public static final Block FRAME_FENCE = register("frame_fence", VeneerFenceBlock::new, props(Blocks.OAK_FENCE));
 	public static final Block FRAME_FENCE_GATE = register("frame_fence_gate", p -> new VeneerFenceGateBlock(WoodType.OAK, p), props(Blocks.OAK_FENCE_GATE));
-	public static final Block FRAME_DOOR = register("frame_door", p -> new VeneerDoorBlock(BlockSetType.OAK, p), props(Blocks.OAK_DOOR), DoubleHighBlockItem::new);
-	public static final Block FRAME_TRAPDOOR = register("frame_trapdoor", p -> new VeneerTrapDoorBlock(BlockSetType.OAK, p), props(Blocks.OAK_TRAPDOOR));
-	public static final Block FRAME_PRESSURE_PLATE = register("frame_pressure_plate", p -> new VeneerPressurePlateBlock(BlockSetType.OAK, p), props(Blocks.OAK_PRESSURE_PLATE));
-	public static final Block FRAME_BUTTON = register("frame_button", p -> new VeneerButtonBlock(BlockSetType.OAK, 30, p), props(Blocks.OAK_BUTTON));
+	public static final Block FRAME_DOOR = register("frame_door", p -> new VeneerDoorBlock(BlockSetType.DEFAULT_WOOD, p), props(Blocks.OAK_DOOR), DoubleHighBlockItem::new);
+	public static final Block FRAME_TRAPDOOR = register("frame_trapdoor", p -> new VeneerTrapDoorBlock(BlockSetType.DEFAULT_WOOD, p), props(Blocks.OAK_TRAPDOOR));
+	public static final Block FRAME_PRESSURE_PLATE = register("frame_pressure_plate", p -> new VeneerPressurePlateBlock(BlockSetType.DEFAULT_WOOD, p), props(Blocks.OAK_PRESSURE_PLATE));
+	public static final Block FRAME_BUTTON = register("frame_button", p -> new VeneerButtonBlock(BlockSetType.DEFAULT_WOOD, 30, p), props(Blocks.OAK_BUTTON));
 	public static final Block FRAME_PANE = register("frame_pane", VeneerPaneBlock::new, props(Blocks.OAK_FENCE));
 
 	// Checkered frames: two appearances in a 2x2x2 checkerboard (see Checker).
