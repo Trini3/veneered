@@ -1,0 +1,28 @@
+{
+  "variants": {
+    "facing=north,top=false": {
+      "model": "veneer:block/frame_slope_north"
+    },
+    "facing=north,top=true": {
+      "model": "veneer:block/frame_slope_north_top"
+    },
+    "facing=east,top=false": {
+      "model": "veneer:block/frame_slope_east"
+    },
+    "facing=east,top=true": {
+      "model": "veneer:block/frame_slope_east_top"
+    },
+    "facing=south,top=false": {
+      "model": "veneer:block/frame_slope_south"
+    },
+    "facing=south,top=true": {
+      "model": "veneer:block/frame_slope_south_top"
+    },
+    "facing=west,top=false": {
+      "model": "veneer:block/frame_slope_west"
+    },
+    "facing=west,top=true": {
+      "model": "veneer:block/frame_slope_west_top"
+    }
+  }
+}

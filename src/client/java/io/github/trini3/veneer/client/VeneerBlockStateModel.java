@@ -51,6 +51,9 @@ import io.github.trini3.veneer.block.VeneerHolder;
  * held model (exact parts, so per random variant) and reused by every frame showing the same thing; only the tint is
  * applied per block. Caching per slot instead of per combination keeps two-tone frames cheap: a stone/grass double
  * slab needs 4 + 4 cached meshes for all their variants, not 4 x 4.
+ *
+ * <p>Split diagonal frames also have faces between their two halves. Those are kept apart and only drawn when the
+ * other half holds something see-through (glass, leaves), so a solid split block costs no more than a full block.
  */
 public final class VeneerBlockStateModel implements BlockStateModel {
 	private static final float INSET = 0.001F;
@@ -62,7 +65,10 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 	private final VeneerHolder holder;
 	/** The block state this model was baked for; its geometry and slot layout are computed for this state. */
 	private final BlockState frameState;
-	/** The frame's own quads, split by the slot each face belongs to. Built on first use. */
+	/**
+	 * The frame's own quads, split by the slot each face belongs to: [slot 0, slot 1, slot 0's faces against slot 1,
+	 * slot 1's faces against slot 0]. Built on first use.
+	 */
 	private volatile Mesh @Nullable [] slotFaces;
 	/** Created on first use: most frame states never render with contents. */
 	private volatile @Nullable RecentCache<PartsKey, Repainted> repaints;
@@ -138,21 +144,31 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 
 		Mesh[] faces = slotFaces(level, pos, random);
 
-		for (int slot = 0; slot < SLOTS; slot++) {
-			Mesh bare = faces[slot];
+		// faces[slot] are a slot's faces; faces[SLOTS + slot] its faces against the other half (split diagonals).
+		for (int index = 0; index < faces.length; index++) {
+			Mesh bare = faces[index];
 
 			if (bare.size() == 0) {
 				continue; // most shapes only have slot 0
 			}
 
+			int slot = index % SLOTS;
 			BlockState held = appearance.get(slot);
+
+			if (index >= SLOTS) {
+				BlockState other = appearance.get(1 - slot);
+
+				if (other == null || other.canOcclude()) {
+					continue; // hidden behind the other half (an empty half shows the opaque bare frame)
+				}
+			}
 
 			if (held == null) {
 				bare.outputTo(emitter); // this half is still empty: show the bare frame
 				continue;
 			}
 
-			Repainted repainted = repainted(slot, bare, held, pos, random);
+			Repainted repainted = repainted(index, bare, held, pos, random);
 			boolean opaqueLeaves = ModelBlockRenderer.forceOpaque(Minecraft.getInstance().options.cutoutLeaves().get(), held);
 
 			if (!repainted.tinted() && !opaqueLeaves) {
@@ -175,20 +191,39 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 		Mesh[] faces = slotFaces;
 
 		if (faces == null) {
-			MutableMesh all = Renderer.get().mutableMesh();
-			frame.emitQuads(all.emitter(), level, pos, frameState, random, face -> false);
-			MutableMesh[] split = {Renderer.get().mutableMesh(), Renderer.get().mutableMesh()};
+			Mesh all;
+
+			if (frame instanceof SlopeFrameModel slope) {
+				all = slope.allFaces(); // includes the diagonal between split halves, which emitQuads leaves out
+			} else {
+				MutableMesh captured = Renderer.get().mutableMesh();
+				frame.emitQuads(captured.emitter(), level, pos, frameState, random, face -> false);
+				all = captured.immutableCopy();
+			}
+
+			MutableMesh[] split = new MutableMesh[SLOTS * 2];
+
+			for (int i = 0; i < split.length; i++) {
+				split[i] = Renderer.get().mutableMesh();
+			}
 
 			all.forEach(quad -> {
-				Direction face = quad.lightFace();
+				// Nudge the face's center inside along its normal (diagonal faces too) to find its slot.
+				Vector3fc normal = quad.faceNormal();
 				int slot = holder.slotForPoint(frameState,
-						centerX(quad) - face.getStepX() * 0.01F,
-						centerY(quad) - face.getStepY() * 0.01F,
-						centerZ(quad) - face.getStepZ() * 0.01F) == 1 ? 1 : 0;
-				split[slot].emitter().copyFrom(quad).emit();
+						centerX(quad) - normal.x() * 0.01F,
+						centerY(quad) - normal.y() * 0.01F,
+						centerZ(quad) - normal.z() * 0.01F) == 1 ? 1 : 0;
+				int index = quad.tag() == SlopeFrameModel.INTERNAL_TAG ? SLOTS + slot : slot;
+				split[index].emitter().copyFrom(quad).emit();
 			});
 
-			faces = new Mesh[] {split[0].immutableCopy(), split[1].immutableCopy()};
+			faces = new Mesh[split.length];
+
+			for (int i = 0; i < split.length; i++) {
+				faces[i] = split[i].immutableCopy();
+			}
+
 			slotFaces = faces;
 		}
 
@@ -225,7 +260,7 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 		boolean[] tinted = {false};
 
 		bare.forEach(quad -> {
-			Direction face = quad.lightFace();
+			Direction face = textureFace(quad);
 			boolean emitted = false;
 
 			for (BlockStateModelPart part : parts) {
@@ -414,7 +449,16 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 		}
 	}
 
-	private static float projU(Direction face, float x, float y, float z) {
+	/**
+	 * The side of the held block whose texture a frame face shows: its nominal face (diagonal frames set it, e.g. the
+	 * top for a slope), otherwise the side it faces.
+	 */
+	private static Direction textureFace(QuadView quad) {
+		Direction nominal = quad.nominalFace();
+		return nominal != null ? nominal : quad.lightFace();
+	}
+
+	static float projU(Direction face, float x, float y, float z) {
 		return switch (face) {
 			case DOWN, UP, SOUTH -> x;
 			case NORTH -> 1 - x;
@@ -423,7 +467,7 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 		};
 	}
 
-	private static float projV(Direction face, float x, float y, float z) {
+	static float projV(Direction face, float x, float y, float z) {
 		return switch (face) {
 			case DOWN -> 1 - z;
 			case UP -> z;

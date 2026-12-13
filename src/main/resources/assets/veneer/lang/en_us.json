@@ -25,5 +25,9 @@
   "block.veneer.checkered_frame_block": "Checkered Frame Block",
   "block.veneer.half_checkered_frame_block": "Half-Checkered Frame Block",
   "block.veneer.checkered_frame_slab": "Checkered Frame Slab",
-  "block.veneer.checkered_frame_panel": "Checkered Frame Vertical Slab"
+  "block.veneer.checkered_frame_panel": "Checkered Frame Vertical Slab",
+  "block.veneer.frame_slope": "Frame Slope",
+  "block.veneer.frame_vertical_slope": "Frame Vertical Slope",
+  "block.veneer.split_frame_slope": "Split Frame Slope",
+  "block.veneer.split_frame_vertical_slope": "Split Frame Vertical Slope"
 }

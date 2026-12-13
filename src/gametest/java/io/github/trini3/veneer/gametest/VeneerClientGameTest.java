@@ -28,6 +28,9 @@ import io.github.trini3.veneer.block.VeneerPanelBlock;
 import io.github.trini3.veneer.block.Checker;
 import io.github.trini3.veneer.block.VeneerHalfCheckeredBlock;
 import io.github.trini3.veneer.block.VeneerProps;
+import io.github.trini3.veneer.block.Slopes;
+import io.github.trini3.veneer.block.VeneerHolder;
+import io.github.trini3.veneer.client.SlopeGeometry;
 
 /**
  * Places every frame shape, fills them (some through real right-click input, the rest directly), checks the
@@ -577,7 +580,322 @@ public class VeneerClientGameTest implements FabricClientGameTest {
 			sp.getConnection().waitForChunksRender();
 			context.waitTicks(10);
 			context.takeScreenshot("veneer_checkered");
+
+			// --- 9. Diagonal frames (slopes) ---
+			context.runOnClient(client -> checkSlopeGeometry());
+			testSlopes(context, sp);
 		}
+	}
+
+	/** Places slopes through real clicks, merges two into a split block, then builds a filled row for screenshots. */
+	private static void testSlopes(ClientGameTestContext context, TestSingleplayerContext sp) {
+		sp.getServer().runCommand("gamerule send_command_feedback false"); // keeps chat out of the screenshots
+		sp.getServer().runCommand("gamemode creative @a");
+		BlockPos pos = new BlockPos(0, Y, 2);
+
+		// A slope rises away from the player: looking south gives a slope rising toward the south.
+		sp.getServer().runCommand("tp @a 0.5 %d 0.5 0 0".formatted(Y));
+		sp.getServer().runOnServer(server -> sp.getConnection().getServerPlayer().setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(VeneerRegistry.FRAME_SLOPE)));
+		context.waitTicks(5);
+		context.getInput().lookAt(pos.below());
+		context.waitTick();
+		context.getInput().pressKey(options -> options.keyUse);
+		context.waitTicks(5);
+		sp.getServer().runOnServer(server -> {
+			BlockState placed = sp.getConnection().getServerLevel().getBlockState(pos);
+
+			if (!placed.is(VeneerRegistry.FRAME_SLOPE) || placed.getValue(Slopes.FACING) != Direction.SOUTH || placed.getValue(Slopes.TOP)) {
+				throw new AssertionError("Expected a bottom slope rising toward the south, got " + placed);
+			}
+		});
+
+		// Clicking its slope with another one makes the split block and keeps what the first one held.
+		fill(sp, pos, Blocks.STONE, null);
+		context.waitTicks(2);
+		context.getInput().lookAt(pos);
+		context.waitTick();
+		context.getInput().pressKey(options -> options.keyUse);
+		context.waitTicks(5);
+		sp.getServer().runOnServer(server -> {
+			BlockState placed = sp.getConnection().getServerLevel().getBlockState(pos);
+
+			if (!placed.is(VeneerRegistry.SPLIT_FRAME_SLOPE) || placed.getValue(Slopes.FACING) != Direction.SOUTH || placed.getValue(Slopes.TOP)) {
+				throw new AssertionError("Expected two slopes to make a split slope rising toward the south, got " + placed);
+			}
+		});
+		assertSlot(sp, pos, 0, Blocks.STONE);
+		assertSlot(sp, pos, 1, null);
+		context.waitFor(client -> client.level.getBlockState(pos).is(VeneerRegistry.SPLIT_FRAME_SLOPE)
+				&& client.level.getBlockEntity(pos) instanceof VeneerBlockEntity be && be.get(0) != null && be.get(0).is(Blocks.STONE), 100);
+		setBlock(sp, pos, Blocks.AIR.defaultBlockState());
+
+		// A vertical slope fills the corner the player looks toward: looking south-east gives the south-east corner.
+		sp.getServer().runCommand("tp @a -1.5 %d 0.5 0 0".formatted(Y));
+		sp.getServer().runOnServer(server -> sp.getConnection().getServerPlayer().setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(VeneerRegistry.FRAME_VERTICAL_SLOPE)));
+		context.waitTicks(5);
+		lookAtPoint(context, -1.5, 0.5, 0.5, 2.5);
+		context.waitTick();
+		context.getInput().pressKey(options -> options.keyUse);
+		context.waitTicks(5);
+		sp.getServer().runOnServer(server -> {
+			BlockState placed = sp.getConnection().getServerLevel().getBlockState(pos);
+
+			if (!placed.is(VeneerRegistry.FRAME_VERTICAL_SLOPE) || placed.getValue(Slopes.FACING) != Direction.EAST) {
+				throw new AssertionError("Expected a vertical slope in the south-east corner, got " + placed);
+			}
+		});
+		fill(sp, pos, Blocks.OAK_PLANKS, null);
+		context.waitTicks(2);
+		lookAtPoint(context, -1.5, 0.5, 0.5, 2.5 + 0.0, 1.62 - 0.5);
+		context.waitTick();
+		context.getInput().pressKey(options -> options.keyUse);
+		context.waitTicks(5);
+		sp.getServer().runOnServer(server -> {
+			BlockState placed = sp.getConnection().getServerLevel().getBlockState(pos);
+
+			if (!placed.is(VeneerRegistry.SPLIT_FRAME_VERTICAL_SLOPE) || placed.getValue(Slopes.FACING) != Direction.EAST) {
+				throw new AssertionError("Expected two vertical slopes to make a split vertical slope, got " + placed);
+			}
+		});
+		assertSlot(sp, pos, 0, Blocks.OAK_PLANKS);
+		setBlock(sp, pos, Blocks.AIR.defaultBlockState());
+
+		// Split blocks break as one item; a filled slope's full sides hold torches like a block.
+		sp.getServer().runOnServer(server -> {
+			ServerLevel level = sp.getConnection().getServerLevel();
+
+			for (Block split : List.of(VeneerRegistry.SPLIT_FRAME_SLOPE, VeneerRegistry.SPLIT_FRAME_VERTICAL_SLOPE)) {
+				List<ItemStack> drops = Block.getDrops(split.defaultBlockState(), level, BlockPos.ZERO, null, null, ItemStack.EMPTY);
+
+				if (drops.size() != 1 || !drops.get(0).is(split.asItem()) || drops.get(0).getCount() != 1) {
+					throw new AssertionError("A split slope should drop itself once, got " + drops);
+				}
+			}
+
+			BlockPos support = new BlockPos(0, Y, 2);
+			level.setBlockAndUpdate(support, VeneerRegistry.FRAME_SLOPE.defaultBlockState());
+
+			if (!level.getBlockState(support).isFaceSturdy(level, support, Direction.NORTH) || !level.getBlockState(support).isFaceSturdy(level, support, Direction.DOWN)
+					|| level.getBlockState(support).isFaceSturdy(level, support, Direction.SOUTH)) {
+				throw new AssertionError("A slope rising north should have sturdy north and bottom faces only");
+			}
+
+			level.setBlockAndUpdate(support, Blocks.AIR.defaultBlockState());
+		});
+
+		// A row of filled diagonal frames, seen from the south (where most diagonals face) and from the north.
+		BlockState ramp = VeneerRegistry.FRAME_SLOPE.defaultBlockState();
+		BlockState corner = VeneerRegistry.FRAME_VERTICAL_SLOPE.defaultBlockState();
+		BlockState split = VeneerRegistry.SPLIT_FRAME_SLOPE.defaultBlockState();
+		BlockState splitCorner = VeneerRegistry.SPLIT_FRAME_VERTICAL_SLOPE.defaultBlockState();
+		record Entry(BlockState frame, Block a, Block b) { }
+		List<Entry> row = List.of(
+				new Entry(ramp, Blocks.GRASS_BLOCK, null),
+				new Entry(ramp.setValue(Slopes.FACING, Direction.EAST), Blocks.OAK_LOG, null),
+				new Entry(ramp.setValue(Slopes.TOP, true).setValue(Slopes.FACING, Direction.SOUTH), Blocks.STONE_BRICKS, null),
+				new Entry(corner, Blocks.BIRCH_LOG, null),
+				new Entry(corner.setValue(Slopes.FACING, Direction.WEST), Blocks.OAK_LEAVES, null),
+				new Entry(split, Blocks.STONE, Blocks.OAK_PLANKS),
+				new Entry(split.setValue(Slopes.FACING, Direction.WEST).setValue(Slopes.TOP, true), Blocks.BRICKS, Blocks.QUARTZ_BLOCK),
+				new Entry(splitCorner, Blocks.BRICKS, Blocks.GLASS),
+				new Entry(splitCorner.setValue(Slopes.FACING, Direction.EAST), Blocks.GRASS_BLOCK, null),
+				new Entry(ramp, null, null),
+				new Entry(corner, null, null),
+				new Entry(split, null, null)
+		);
+
+		for (int i = 0; i < row.size(); i++) {
+			BlockPos at = new BlockPos(i * 2 - 11, Y, 10);
+			setBlock(sp, at, row.get(i).frame());
+			fill(sp, at, row.get(i).a(), row.get(i).b());
+		}
+
+		// A ramp up onto a stone step, to see neighbouring slopes and culling against full blocks.
+		for (int x = -2; x <= 2; x++) {
+			setBlock(sp, new BlockPos(x, Y, 20), VeneerRegistry.FRAME_SLOPE.defaultBlockState());
+			fill(sp, new BlockPos(x, Y, 20), Blocks.STONE, null);
+			setBlock(sp, new BlockPos(x, Y, 19), Blocks.STONE.defaultBlockState());
+		}
+
+		// Item icons in the hotbar.
+		sp.getServer().runOnServer(server -> {
+			var inventory = sp.getConnection().getServerPlayer().getInventory();
+			List<Block> items = List.of(VeneerRegistry.FRAME_SLOPE, VeneerRegistry.FRAME_VERTICAL_SLOPE, VeneerRegistry.SPLIT_FRAME_SLOPE, VeneerRegistry.SPLIT_FRAME_VERTICAL_SLOPE);
+
+			for (int i = 0; i < items.size(); i++) {
+				inventory.setItem(i, new ItemStack(items.get(i)));
+			}
+
+			inventory.setItem(4, ItemStack.EMPTY);
+		});
+		context.runOnClient(client -> client.player.getInventory().setSelectedSlot(4));
+
+		slopeShot(context, sp, "veneer_slopes_ramp", 0.5, Y + 2, 24.5, 180, 25);
+		slopeShot(context, sp, "veneer_slopes_north", 0.5, Y + 3, 5.5, 0, 30);
+
+		// Close-ups from the south, where most diagonals in the row face, three frames at a time.
+		for (int i = 0; i < 4; i++) {
+			slopeShot(context, sp, "veneer_slopes_closeup_" + i, i * 6 - 9.0, Y + 2, 13.5, 180, 30);
+		}
+	}
+
+	private static void slopeShot(ClientGameTestContext context, TestSingleplayerContext sp, String name, double x, int y, double z, int yaw, int pitch) {
+		sp.getServer().runCommand("tp @a %s %d %s %d %d".formatted(x, y, z, yaw, pitch));
+		context.waitTicks(10);
+		sp.getConnection().waitForChunksRender();
+		context.waitTicks(10);
+		context.takeScreenshot(name);
+	}
+
+	/** Turns the player at (px, eye, pz) toward the top of the floor block's point (x, floor surface, z). */
+	private static void lookAtPoint(ClientGameTestContext context, double px, double pz, double x, double z) {
+		lookAtPoint(context, px, pz, x, z, 1.62);
+	}
+
+	/** Turns the player at (px, pz) toward the point (x, z) that lies {@code drop} below their eyes. */
+	private static void lookAtPoint(ClientGameTestContext context, double px, double pz, double x, double z, double drop) {
+		double dx = x - px;
+		double dz = z - pz;
+		float yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90;
+		float pitch = (float) -Math.toDegrees(Math.atan2(-drop, Math.hypot(dx, dz)));
+		context.getInput().lookAt(yaw, pitch);
+	}
+
+	/**
+	 * Every diagonal frame face, both the exact ones drawn in the world and the stepped JSON ones, must lie in the half
+	 * of the block its slot covers, facing out of it. Catches a wrong turn in SlopeGeometry or tools/gen_slopes.py.
+	 */
+	private static void checkSlopeGeometry() {
+		List<Block> blocks = List.of(VeneerRegistry.FRAME_SLOPE, VeneerRegistry.SPLIT_FRAME_SLOPE, VeneerRegistry.FRAME_VERTICAL_SLOPE, VeneerRegistry.SPLIT_FRAME_VERTICAL_SLOPE);
+		List<String> errors = new java.util.ArrayList<>();
+
+		for (Block block : blocks) {
+			for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+				if (state.getValue(VeneerProps.OPAQUE) != Boolean.TRUE || (state.hasProperty(VeneerProps.LIGHT) && state.getValue(VeneerProps.LIGHT) != 0)) {
+					continue; // light and opacity don't change the geometry
+				}
+
+				var faces = SlopeGeometry.faces(state);
+				int[] perSlot = new int[2];
+
+				for (var face : faces) {
+					float[] p = face.pos();
+					perSlot[face.slot()]++;
+
+					for (int i = 0; i < 4; i++) {
+						if (!inSlot(state, face.slot(), p[i * 3], p[i * 3 + 1], p[i * 3 + 2], 1e-4)) {
+							errors.add(state + " world face vertex outside slot " + face.slot());
+						}
+					}
+
+					double[] n = normal(p);
+
+					if (n[0] * face.nx() + n[1] * face.ny() + n[2] * face.nz() < 0.99) {
+						errors.add(state + " world face wound against its normal " + face.cull());
+					}
+
+					double[] c = center(p);
+
+					double ox = c[0] + n[0] * 0.02, oy = c[1] + n[1] * 0.02, oz = c[2] + n[2] * 0.02;
+					boolean outsideBlock = ox < 0 || ox > 1 || oy < 0 || oy > 1 || oz < 0 || oz > 1;
+
+					if (!inSlot(state, face.slot(), c[0] - n[0] * 0.02, c[1] - n[1] * 0.02, c[2] - n[2] * 0.02, -1e-3)
+							|| (!outsideBlock && inSlot(state, face.slot(), ox, oy, oz, -1e-3))) {
+						errors.add(state + " world face doesn't face out of slot " + face.slot());
+					}
+
+					if (block instanceof VeneerHolder holder
+							&& holder.slotForPoint(state, (float) (c[0] - n[0] * 0.01), (float) (c[1] - n[1] * 0.01), (float) (c[2] - n[2] * 0.01)) != face.slot()) {
+						errors.add(state + " slotForPoint disagrees with a face of slot " + face.slot());
+					}
+				}
+
+				boolean split = block == VeneerRegistry.SPLIT_FRAME_SLOPE || block == VeneerRegistry.SPLIT_FRAME_VERTICAL_SLOPE;
+
+				if (perSlot[0] != 5 || perSlot[1] != (split ? 5 : 0)) {
+					errors.add(state + " has " + perSlot[0] + " + " + perSlot[1] + " faces");
+				}
+
+				// The stepped JSON model (items, breaking overlay): its steps overshoot the diagonal by half a pixel.
+				var model = net.minecraft.client.Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(state);
+				List<net.minecraft.client.renderer.block.dispatch.BlockStateModelPart> parts = new java.util.ArrayList<>();
+				model.collectParts(net.minecraft.util.RandomSource.create(1L), parts);
+				int quads = 0;
+
+				for (var part : parts) {
+					for (int d = -1; d < 6; d++) {
+						for (var quad : part.getQuads(d < 0 ? null : Direction.values()[d])) {
+							quads++;
+							int slot = quad.materialInfo().sprite().contents().name().getPath().endsWith("checkered_frame_dark") ? 1 : 0;
+							float[] p = new float[12];
+
+							for (int i = 0; i < 4; i++) {
+								var v = quad.position(i);
+								p[i * 3] = v.x();
+								p[i * 3 + 1] = v.y();
+								p[i * 3 + 2] = v.z();
+
+								if (!inSlot(state, slot, v.x(), v.y(), v.z(), 0.035)) {
+									errors.add(state + " JSON quad " + quad.direction() + " outside slot " + slot + " at " + v);
+								}
+							}
+
+							double[] n = normal(p);
+							double[] c = center(p);
+
+							if (!inSlot(state, slot, c[0] - n[0] * 0.02, c[1] - n[1] * 0.02, c[2] - n[2] * 0.02, 0.035)) {
+								errors.add(state + " JSON quad " + quad.direction() + " faces into its slot " + slot);
+							}
+						}
+					}
+				}
+
+				if (quads == 0) {
+					errors.add(state + " JSON model has no quads");
+				}
+			}
+		}
+
+		if (!errors.isEmpty()) {
+			throw new AssertionError(errors.size() + " slope geometry errors, first ones: " + errors.subList(0, Math.min(8, errors.size())));
+		}
+	}
+
+	/** Whether a block-local point is in a diagonal frame's slot, allowing {@code tolerance} past the diagonal. */
+	private static boolean inSlot(BlockState state, int slot, double x, double y, double z, double tolerance) {
+		Direction facing = state.getValue(Slopes.FACING);
+		double side; // > 0 inside the slot-0 half
+
+		if (state.hasProperty(Slopes.TOP)) {
+			double depth = depth(facing, x, z);
+			side = state.getValue(Slopes.TOP) ? y - (1 - depth) : depth - y;
+		} else {
+			side = depth(facing, x, z) + depth(facing.getClockWise(), x, z) - 1;
+		}
+
+		return slot == 0 ? side >= -tolerance : side <= tolerance;
+	}
+
+	private static double depth(Direction side, double x, double z) {
+		return switch (side) {
+			case NORTH -> 1 - z;
+			case SOUTH -> z;
+			case WEST -> 1 - x;
+			default -> x;
+		};
+	}
+
+	/** The quad's unit normal as the renderer computes it: (v2 - v0) x (v3 - v1). */
+	private static double[] normal(float[] p) {
+		double ax = p[6] - p[0], ay = p[7] - p[1], az = p[8] - p[2];
+		double bx = p[9] - p[3], by = p[10] - p[4], bz = p[11] - p[5];
+		double cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+		double length = Math.sqrt(cx * cx + cy * cy + cz * cz);
+		return new double[] {cx / length, cy / length, cz / length};
+	}
+
+	private static double[] center(float[] p) {
+		return new double[] {(p[0] + p[3] + p[6] + p[9]) / 4, (p[1] + p[4] + p[7] + p[10]) / 4, (p[2] + p[5] + p[8] + p[11]) / 4};
 	}
 
 	/** Checker cells alternate on every axis, and the half-checkered block's solid half is always slot 0. */

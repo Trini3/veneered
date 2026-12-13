@@ -42,6 +42,11 @@ public final class VeneerRegistry {
 	public static final Block FRAME_VERTICAL_QUARTER = register("frame_vertical_quarter", VeneerVerticalQuarterBlock::new, solidProps(Blocks.OAK_SLAB));
 	public static final Block FRAME_EIGHTH = register("frame_eighth", VeneerEighthBlock::new, solidProps(Blocks.OAK_SLAB));
 	public static final Block FRAME_HALF_STAIRS = register("frame_half_stairs", VeneerHalfStairBlock::new, solidProps(Blocks.OAK_STAIRS));
+	// Diagonal frames. Two single slopes placed together turn into the split block (looked up lazily).
+	public static final Block FRAME_SLOPE = register("frame_slope", p -> new VeneerSlopeBlock(p, () -> VeneerRegistry.SPLIT_FRAME_SLOPE), solidProps(Blocks.OAK_STAIRS));
+	public static final Block FRAME_VERTICAL_SLOPE = register("frame_vertical_slope", p -> new VeneerVerticalSlopeBlock(p, () -> VeneerRegistry.SPLIT_FRAME_VERTICAL_SLOPE), solidProps(Blocks.OAK_STAIRS));
+	public static final Block SPLIT_FRAME_SLOPE = register("split_frame_slope", VeneerSplitSlopeBlock::new, solidProps(Blocks.OAK_PLANKS));
+	public static final Block SPLIT_FRAME_VERTICAL_SLOPE = register("split_frame_vertical_slope", VeneerSplitVerticalSlopeBlock::new, solidProps(Blocks.OAK_PLANKS));
 	public static final Block FRAME_WALL = register("frame_wall", VeneerWallBlock::new, props(Blocks.OAK_PLANKS).forceSolidOn());
 	public static final Block FRAME_FENCE = register("frame_fence", VeneerFenceBlock::new, props(Blocks.OAK_FENCE));
 	public static final Block FRAME_FENCE_GATE = register("frame_fence_gate", p -> new VeneerFenceGateBlock(WoodType.OAK, p), props(Blocks.OAK_FENCE_GATE));

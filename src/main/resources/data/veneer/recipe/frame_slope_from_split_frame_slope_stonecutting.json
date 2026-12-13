@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:stonecutting",
+  "ingredient": "veneer:split_frame_slope",
+  "result": {
+    "id": "veneer:frame_slope",
+    "count": 2
+  }
+}
