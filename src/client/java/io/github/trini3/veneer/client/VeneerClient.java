@@ -17,5 +17,8 @@ public final class VeneerClient implements ClientModInitializer {
 
 			return model;
 		}));
+
+		// Diagonal frames' selection outline follows the diagonal instead of their stepped shape.
+		SlopeOutline.register();
 	}
 }

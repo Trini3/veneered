@@ -816,6 +816,28 @@ public class VeneerClientGameTest implements FabricClientGameTest {
 					errors.add(state + " has " + perSlot[0] + " + " + perSlot[1] + " faces");
 				}
 
+				// Everything drawn can be clicked: the (stepped) outline shape covers every vertex of the real faces.
+				List<net.minecraft.world.phys.AABB> boxes = state.getShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO).toAabbs();
+
+				for (var face : faces) {
+					float[] p = face.pos();
+
+					for (int i = 0; i < 4; i++) {
+						var vertex = new net.minecraft.world.phys.Vec3(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]);
+
+						if (boxes.stream().noneMatch(box -> box.inflate(1e-6).contains(vertex))) {
+							errors.add(state + " outline shape doesn't cover " + vertex);
+						}
+					}
+				}
+
+				// The drawn outline: a triangular prism has 9 edges, a split cube 12 plus the 2 diagonals.
+				int edges = io.github.trini3.veneer.client.SlopeOutline.edges(state).length / 6;
+
+				if (edges != (split ? 14 : 9)) {
+					errors.add(state + " outline has " + edges + " edges");
+				}
+
 				// The stepped JSON model (items, breaking overlay): its steps overshoot the diagonal by half a pixel.
 				var model = net.minecraft.client.Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(state);
 				List<net.minecraft.client.renderer.block.dispatch.BlockStateModelPart> parts = new java.util.ArrayList<>();

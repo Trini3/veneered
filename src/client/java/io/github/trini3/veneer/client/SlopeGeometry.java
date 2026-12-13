@@ -55,6 +55,11 @@ public final class SlopeGeometry {
 	private SlopeGeometry() {
 	}
 
+	public static boolean isDiagonal(BlockState state) {
+		return state.getBlock() instanceof VeneerSlopeBlock || state.getBlock() instanceof VeneerSplitSlopeBlock
+				|| state.getBlock() instanceof VeneerVerticalSlopeBlock || state.getBlock() instanceof VeneerSplitVerticalSlopeBlock;
+	}
+
 	/** The faces of a diagonal frame state, or null if the state isn't one. */
 	public static @Nullable List<Face> faces(BlockState state) {
 		List<Face> faces = new ArrayList<>();

@@ -21,7 +21,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * </ul>
  *
  * Their split versions are full blocks holding both halves; slot 0 is the half a single slope with the same
- * properties would fill. Shapes can only be boxes, so outlines and collision follow the diagonal in 8 steps.
+ * properties would fill. Shapes can only be boxes, so clicking, collision and occlusion follow the diagonal in 8 steps.
  */
 public final class Slopes {
 	public static final EnumProperty<Direction> FACING = BlockStateProperties.HORIZONTAL_FACING;
@@ -31,23 +31,32 @@ public final class Slopes {
 	/** Thickness, in pixels, of the plates that mark a slope's full faces in its occlusion and support shapes. */
 	private static final double PLATE = 1.0 / 16.0;
 
-	/** [facing 2D value][top]: outline/collision, then occlusion/support. */
-	private static final VoxelShape[][] RAMP = new VoxelShape[4][2];
-	private static final VoxelShape[][] RAMP_SOLID = new VoxelShape[4][2];
-	private static final VoxelShape[] CORNER = new VoxelShape[4];
-	private static final VoxelShape[] CORNER_SOLID = new VoxelShape[4];
+	/** How a step's height relates to the diagonal over it. */
+	private enum Fit {
+		/** Steps cover the whole half, so every visible part of it can be clicked. */
+		OVER,
+		/** Steps match the diagonal at their middle, so you stand within half a step of the surface. */
+		MIDDLE,
+		/** Steps stay inside the half (plus plates on the full sides), so they never hide anything they shouldn't. */
+		UNDER
+	}
+
+	/** [fit][facing 2D value][top] */
+	private static final VoxelShape[][][] RAMP = new VoxelShape[3][4][2];
+	/** [fit][facing 2D value] */
+	private static final VoxelShape[][] CORNER = new VoxelShape[3][4];
 
 	static {
-		for (Direction facing : Direction.Plane.HORIZONTAL) {
-			int i = facing.get2DDataValue();
+		for (Fit fit : Fit.values()) {
+			for (Direction facing : Direction.Plane.HORIZONTAL) {
+				int i = facing.get2DDataValue();
 
-			for (int top = 0; top < 2; top++) {
-				RAMP[i][top] = rampShape(facing, top == 1, false);
-				RAMP_SOLID[i][top] = rampShape(facing, top == 1, true);
+				for (int top = 0; top < 2; top++) {
+					RAMP[fit.ordinal()][i][top] = rampShape(facing, top == 1, fit);
+				}
+
+				CORNER[fit.ordinal()][i] = cornerShape(facing, fit);
 			}
-
-			CORNER[i] = cornerShape(facing, false);
-			CORNER_SOLID[i] = cornerShape(facing, true);
 		}
 	}
 
@@ -69,9 +78,17 @@ public final class Slopes {
 
 	// ---- shapes ----
 
-	/** Outline and collision: the diagonal in steps whose height matches the slope at each step's middle. */
+	/**
+	 * Outline and clicking: steps that cover the whole slope, so every visible part of it can be clicked. The client
+	 * draws the outline along the real diagonal instead of these steps (see SlopeOutline).
+	 */
 	public static VoxelShape ramp(BlockState state) {
-		return RAMP[state.getValue(FACING).get2DDataValue()][state.getValue(TOP) ? 1 : 0];
+		return RAMP[Fit.OVER.ordinal()][state.getValue(FACING).get2DDataValue()][state.getValue(TOP) ? 1 : 0];
+	}
+
+	/** Collision: steps whose height matches the slope at each step's middle, which walks like a smooth ramp. */
+	public static VoxelShape rampCollision(BlockState state) {
+		return RAMP[Fit.MIDDLE.ordinal()][state.getValue(FACING).get2DDataValue()][state.getValue(TOP) ? 1 : 0];
 	}
 
 	/**
@@ -80,23 +97,37 @@ public final class Slopes {
 	 * faces against them and hold torches like a full block side.
 	 */
 	public static VoxelShape rampSolid(BlockState state) {
-		return RAMP_SOLID[state.getValue(FACING).get2DDataValue()][state.getValue(TOP) ? 1 : 0];
+		return RAMP[Fit.UNDER.ordinal()][state.getValue(FACING).get2DDataValue()][state.getValue(TOP) ? 1 : 0];
 	}
 
 	public static VoxelShape corner(BlockState state) {
-		return CORNER[state.getValue(FACING).get2DDataValue()];
+		return CORNER[Fit.OVER.ordinal()][state.getValue(FACING).get2DDataValue()];
+	}
+
+	public static VoxelShape cornerCollision(BlockState state) {
+		return CORNER[Fit.MIDDLE.ordinal()][state.getValue(FACING).get2DDataValue()];
 	}
 
 	public static VoxelShape cornerSolid(BlockState state) {
-		return CORNER_SOLID[state.getValue(FACING).get2DDataValue()];
+		return CORNER[Fit.UNDER.ordinal()][state.getValue(FACING).get2DDataValue()];
 	}
 
-	private static VoxelShape rampShape(Direction facing, boolean top, boolean inside) {
+	/** Height (or depth) in pixels of step {@code i} of 8 for a fit. */
+	private static double stepSize(int i, Fit fit) {
+		double steps = switch (fit) {
+			case OVER -> i + 1;
+			case MIDDLE -> i + 0.5;
+			case UNDER -> i;
+		};
+		return steps * 16.0 / STEPS;
+	}
+
+	private static VoxelShape rampShape(Direction facing, boolean top, Fit fit) {
 		VoxelShape shape = Shapes.empty();
 
 		// Facing north the slope rises toward z = 0. Step i covers depth i/8 .. (i+1)/8 from the low (south) edge.
 		for (int i = 0; i < STEPS; i++) {
-			double height = (inside ? i : i + 0.5) * 16.0 / STEPS;
+			double height = stepSize(i, fit);
 
 			if (height <= 0) {
 				continue;
@@ -109,7 +140,7 @@ public final class Slopes {
 					: VeneerShapeBlock.box(facing, 0, 0, z0, 16, height, z1));
 		}
 
-		if (inside) {
+		if (fit == Fit.UNDER) {
 			shape = Shapes.or(shape,
 					top ? VeneerShapeBlock.box(facing, 0, 16 - PLATE, 0, 16, 16, 16) : VeneerShapeBlock.box(facing, 0, 0, 0, 16, PLATE, 16),
 					VeneerShapeBlock.box(facing, 0, 0, 0, 16, 16, PLATE));
@@ -118,12 +149,12 @@ public final class Slopes {
 		return shape.optimize();
 	}
 
-	private static VoxelShape cornerShape(Direction corner, boolean inside) {
+	private static VoxelShape cornerShape(Direction corner, Fit fit) {
 		VoxelShape shape = Shapes.empty();
 
 		// Facing north the slope fills the north-east corner (x >= z). Column i covers x i/8 .. (i+1)/8.
 		for (int i = 0; i < STEPS; i++) {
-			double depth = (inside ? i : i + 0.5) * 16.0 / STEPS;
+			double depth = stepSize(i, fit);
 
 			if (depth <= 0) {
 				continue;
@@ -133,7 +164,7 @@ public final class Slopes {
 			shape = Shapes.or(shape, VeneerShapeBlock.box(corner, x0, 0, 0, x0 + 16.0 / STEPS, 16, depth));
 		}
 
-		if (inside) {
+		if (fit == Fit.UNDER) {
 			shape = Shapes.or(shape,
 					VeneerShapeBlock.box(corner, 0, 0, 0, 16, 16, PLATE),
 					VeneerShapeBlock.box(corner, 16 - PLATE, 0, 0, 16, 16, 16));
