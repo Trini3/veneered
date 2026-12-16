@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "veneer:block/framed_window"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "building",
+  "ingredients": [
+    "veneer:grid_framed_glass"
+  ],
+  "result": {
+    "id": "veneer:grid_framed_window",
+    "count": 1
+  }
+}

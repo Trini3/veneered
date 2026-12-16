@@ -10,6 +10,12 @@ import net.minecraft.world.phys.BlockHitResult;
  * (slabs and panels) decide which slot a click or a rendered face belongs to.
  */
 public interface VeneerHolder {
+	/**
+	 * Returned by {@link #slotForPoint} for faces that always keep the frame model's own look, whatever the frame
+	 * holds (a window's glass).
+	 */
+	int FIXED = -1;
+
 	/** Which appearance slot the player is pointing at. */
 	default int slotForHit(BlockState state, BlockPos pos, BlockHitResult hit) {
 		return 0;
@@ -17,7 +23,7 @@ public interface VeneerHolder {
 
 	/**
 	 * Which appearance slot a rendered face belongs to, given the face's center (in block-local 0..1 coordinates,
-	 * nudged slightly inside the block).
+	 * nudged slightly inside the block), or {@link #FIXED} for a face that is never repainted.
 	 */
 	default int slotForPoint(BlockState state, float x, float y, float z) {
 		return 0;
