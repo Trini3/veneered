@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "veneer:block/frame_vertical_slope_north"
+    },
+    "facing=east": {
+      "model": "veneer:block/frame_vertical_slope_east"
+    },
+    "facing=south": {
+      "model": "veneer:block/frame_vertical_slope_south"
+    },
+    "facing=west": {
+      "model": "veneer:block/frame_vertical_slope_west"
+    }
+  }
+}
