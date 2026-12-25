@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "pattern": [
+    "S S",
+    " G ",
+    "S S"
+  ],
+  "key": {
+    "S": "minecraft:stick",
+    "G": "minecraft:glass"
+  },
+  "result": {
+    "id": "veneer:grid_framed_window",
+    "count": 1
+  }
+}

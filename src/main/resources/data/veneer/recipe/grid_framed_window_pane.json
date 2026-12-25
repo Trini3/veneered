@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "pattern": [
+    "###",
+    "###"
+  ],
+  "key": {
+    "#": "veneer:grid_framed_window"
+  },
+  "result": {
+    "id": "veneer:grid_framed_window_pane",
+    "count": 16
+  }
+}

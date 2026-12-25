@@ -29,5 +29,11 @@
   "block.veneer.frame_slope": "Frame Slope",
   "block.veneer.frame_vertical_slope": "Frame Vertical Slope",
   "block.veneer.split_frame_slope": "Split Frame Slope",
-  "block.veneer.split_frame_vertical_slope": "Split Frame Vertical Slope"
+  "block.veneer.split_frame_vertical_slope": "Split Frame Vertical Slope",
+  "block.veneer.framed_window": "Framed Window",
+  "block.veneer.grid_framed_window": "Grid Framed Window",
+  "block.veneer.framed_window_pane": "Framed Window Pane",
+  "block.veneer.grid_framed_window_pane": "Grid Framed Window Pane",
+  "block.veneer.framed_glass": "Framed Glass",
+  "block.veneer.grid_framed_glass": "Grid Framed Glass"
 }

@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "minecraft:block/glass",
+    "layer1": "veneer:block/framed_window_frame"
+  }
+}

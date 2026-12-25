@@ -58,6 +58,8 @@ import io.github.trini3.veneer.block.VeneerHolder;
 public final class VeneerBlockStateModel implements BlockStateModel {
 	private static final float INSET = 0.001F;
 	private static final int SLOTS = 2;
+	/** Index in {@link #slotFaces} of the faces that are never repainted ({@link VeneerHolder#FIXED}). */
+	private static final int FIXED_FACES = SLOTS * 2;
 	/** Repainted slot meshes kept per frame block state (young generation; see {@link RecentCache}). */
 	private static final int CACHE_CAPACITY = 128;
 
@@ -67,7 +69,7 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 	private final BlockState frameState;
 	/**
 	 * The frame's own quads, split by the slot each face belongs to: [slot 0, slot 1, slot 0's faces against slot 1,
-	 * slot 1's faces against slot 0]. Built on first use.
+	 * slot 1's faces against slot 0, faces never repainted]. Built on first use.
 	 */
 	private volatile Mesh @Nullable [] slotFaces;
 	/** Created on first use: most frame states never render with contents. */
@@ -144,12 +146,18 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 
 		Mesh[] faces = slotFaces(level, pos, random);
 
-		// faces[slot] are a slot's faces; faces[SLOTS + slot] its faces against the other half (split diagonals).
+		// faces[slot] are a slot's faces; faces[SLOTS + slot] its faces against the other half (split diagonals);
+		// faces[FIXED_FACES] the faces that are never repainted (a window's glass).
 		for (int index = 0; index < faces.length; index++) {
 			Mesh bare = faces[index];
 
 			if (bare.size() == 0) {
 				continue; // most shapes only have slot 0
+			}
+
+			if (index == FIXED_FACES) {
+				bare.outputTo(emitter);
+				continue;
 			}
 
 			int slot = index % SLOTS;
@@ -201,7 +209,7 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 				all = captured.immutableCopy();
 			}
 
-			MutableMesh[] split = new MutableMesh[SLOTS * 2];
+			MutableMesh[] split = new MutableMesh[FIXED_FACES + 1];
 
 			for (int i = 0; i < split.length; i++) {
 				split[i] = Renderer.get().mutableMesh();
@@ -213,8 +221,10 @@ public final class VeneerBlockStateModel implements BlockStateModel {
 				int slot = holder.slotForPoint(frameState,
 						centerX(quad) - normal.x() * 0.01F,
 						centerY(quad) - normal.y() * 0.01F,
-						centerZ(quad) - normal.z() * 0.01F) == 1 ? 1 : 0;
-				int index = quad.tag() == SlopeFrameModel.INTERNAL_TAG ? SLOTS + slot : slot;
+						centerZ(quad) - normal.z() * 0.01F);
+				int index = slot == VeneerHolder.FIXED ? FIXED_FACES
+						: quad.tag() == SlopeFrameModel.INTERNAL_TAG ? SLOTS + (slot == 1 ? 1 : 0)
+						: slot == 1 ? 1 : 0;
 				split[index].emitter().copyFrom(quad).emit();
 			});
 

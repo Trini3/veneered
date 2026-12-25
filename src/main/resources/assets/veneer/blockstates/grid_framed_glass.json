@@ -1,0 +1,15 @@
+{
+  "variants": {
+    "axis=z": {
+      "model": "veneer:block/grid_framed_glass"
+    },
+    "axis=x": {
+      "model": "veneer:block/grid_framed_glass",
+      "y": 90
+    },
+    "axis=y": {
+      "model": "veneer:block/grid_framed_glass",
+      "x": 90
+    }
+  }
+}

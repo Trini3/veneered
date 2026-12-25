@@ -1,0 +1,28 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "frame": "veneer:block/frame",
+    "glass": "minecraft:block/glass",
+    "particle": "veneer:block/frame"
+  },
+  "elements": [
+    {
+      "from": [
+        7,
+        0,
+        7
+      ],
+      "to": [
+        9,
+        16,
+        9
+      ],
+      "faces": {
+        "east": {
+          "texture": "#frame"
+        }
+      }
+    }
+  ],
+  "ambientocclusion": false
+}

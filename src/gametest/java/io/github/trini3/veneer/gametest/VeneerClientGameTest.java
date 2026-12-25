@@ -30,6 +30,8 @@ import io.github.trini3.veneer.block.VeneerHalfCheckeredBlock;
 import io.github.trini3.veneer.block.VeneerProps;
 import io.github.trini3.veneer.block.Slopes;
 import io.github.trini3.veneer.block.VeneerHolder;
+import io.github.trini3.veneer.block.VeneerFramedGlassBlock;
+import io.github.trini3.veneer.block.VeneerWindowPaneBlock;
 import io.github.trini3.veneer.client.SlopeGeometry;
 
 /**
@@ -584,7 +586,249 @@ public class VeneerClientGameTest implements FabricClientGameTest {
 			// --- 9. Diagonal frames (slopes) ---
 			context.runOnClient(client -> checkSlopeGeometry());
 			testSlopes(context, sp);
+
+			// --- 10. Framed windows ---
+			context.runOnClient(client -> checkWindowFaces());
+			testWindows(context, sp);
 		}
+	}
+
+	/**
+	 * Every face of every window model must be where Windows.java expects it: glass faces in the glass area (never
+	 * repainted), frame faces in the frame area. Catches tools/gen_windows.py and Windows.java drifting apart.
+	 */
+	private static void checkWindowFaces() {
+		List<Block> blocks = List.of(VeneerRegistry.FRAMED_WINDOW, VeneerRegistry.GRID_FRAMED_WINDOW, VeneerRegistry.FRAMED_WINDOW_PANE,
+				VeneerRegistry.GRID_FRAMED_WINDOW_PANE, VeneerRegistry.FRAMED_GLASS, VeneerRegistry.GRID_FRAMED_GLASS);
+		List<String> errors = new java.util.ArrayList<>();
+
+		for (Block block : blocks) {
+			VeneerHolder holder = (VeneerHolder) block;
+
+			for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+				if (state.getValue(VeneerProps.LIGHT) != 0 || state.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED)
+						&& state.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED)) {
+					continue;
+				}
+
+				var model = net.minecraft.client.Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(state);
+				List<net.minecraft.client.renderer.block.dispatch.BlockStateModelPart> parts = new java.util.ArrayList<>();
+				model.collectParts(net.minecraft.util.RandomSource.create(1L), parts);
+				int glass = 0;
+
+				for (var part : parts) {
+					for (int d = -1; d < 6; d++) {
+						for (var quad : part.getQuads(d < 0 ? null : Direction.values()[d])) {
+							boolean isGlass = quad.materialInfo().sprite().contents().name().getPath().equals("block/glass");
+							float[] p = new float[12];
+
+							for (int i = 0; i < 4; i++) {
+								var v = quad.position(i);
+								p[i * 3] = v.x();
+								p[i * 3 + 1] = v.y();
+								p[i * 3 + 2] = v.z();
+							}
+
+							double[] n = normal(p);
+							double[] c = center(p);
+							int slot = holder.slotForPoint(state, (float) (c[0] - n[0] * 0.01), (float) (c[1] - n[1] * 0.01), (float) (c[2] - n[2] * 0.01));
+							glass += isGlass ? 1 : 0;
+
+							if (isGlass != (slot == VeneerHolder.FIXED)) {
+								errors.add(state + " " + (isGlass ? "glass" : "frame") + " face " + quad.direction() + " at " + java.util.Arrays.toString(c) + " classified " + slot);
+							}
+						}
+					}
+				}
+
+				// A lone grid pane (no neighbours) is only its centre post, which is all frame.
+				boolean lonePost = block instanceof VeneerWindowPaneBlock && Direction.Plane.HORIZONTAL.stream()
+						.noneMatch(dir -> state.getValue(net.minecraft.world.level.block.CrossCollisionBlock.PROPERTY_BY_DIRECTION.get(dir)));
+
+				if (glass == 0 && !(lonePost && block == VeneerRegistry.GRID_FRAMED_WINDOW_PANE)) {
+					errors.add(state + " has no glass faces");
+				}
+			}
+		}
+
+		if (!errors.isEmpty()) {
+			throw new AssertionError(errors.size() + " window face errors, first ones: " + errors.subList(0, Math.min(8, errors.size())));
+		}
+	}
+
+	/** Places windows through real clicks, fills one by clicking its glass, then builds a wall for screenshots. */
+	private static void testWindows(ClientGameTestContext context, TestSingleplayerContext sp) {
+		BlockPos pos = new BlockPos(0, Y, 2);
+
+		// A window placed on the floor ahead behaves like glass, and clicking its glass with a block fills the frame.
+		sp.getServer().runCommand("tp @a 0.5 %d 0.5 0 0".formatted(Y));
+		sp.getServer().runOnServer(server -> sp.getConnection().getServerPlayer().setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(VeneerRegistry.FRAMED_WINDOW)));
+		context.waitTicks(5);
+		context.getInput().lookAt(pos.below());
+		context.waitTick();
+		context.getInput().pressKey(options -> options.keyUse);
+		context.waitTicks(5);
+		sp.getServer().runOnServer(server -> {
+			BlockState placed = sp.getConnection().getServerLevel().getBlockState(pos);
+
+			if (!placed.is(VeneerRegistry.FRAMED_WINDOW)) {
+				throw new AssertionError("Expected a framed window, got " + placed);
+			}
+
+			if (!placed.propagatesSkylightDown() || placed.canOcclude()) {
+				throw new AssertionError("A framed window should let light through like glass");
+			}
+		});
+		sp.getServer().runOnServer(server -> sp.getConnection().getServerPlayer().setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.SPRUCE_PLANKS)));
+		context.waitTicks(2);
+		context.getInput().lookAt(pos);
+		context.waitTick();
+		context.getInput().pressKey(options -> options.keyUse);
+		context.waitTicks(5);
+		assertSlot(sp, pos, 0, Blocks.SPRUCE_PLANKS);
+		setBlock(sp, pos, Blocks.AIR.defaultBlockState());
+
+		// Windows hide the faces they share with other windows, like glass, but not faces against framed glass (whose
+		// open side would show the window's inside) or air.
+		BlockState window = VeneerRegistry.FRAMED_WINDOW.defaultBlockState();
+
+		if (!window.skipRendering(VeneerRegistry.GRID_FRAMED_WINDOW.defaultBlockState(), Direction.EAST)
+				|| window.skipRendering(VeneerRegistry.FRAMED_GLASS.defaultBlockState(), Direction.EAST)
+				|| window.skipRendering(Blocks.AIR.defaultBlockState(), Direction.EAST)) {
+			throw new AssertionError("Framed windows should only hide faces against other windows");
+		}
+
+		// Framed glass placed on the floor ahead stands upright facing the player (looking south: you look through it
+		// along z).
+		sp.getServer().runOnServer(server -> sp.getConnection().getServerPlayer().setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(VeneerRegistry.FRAMED_GLASS)));
+		context.waitTicks(5);
+		context.getInput().lookAt(pos.below());
+		context.waitTick();
+		context.getInput().pressKey(options -> options.keyUse);
+		context.waitTicks(5);
+		sp.getServer().runOnServer(server -> {
+			BlockState placed = sp.getConnection().getServerLevel().getBlockState(pos);
+
+			if (!placed.is(VeneerRegistry.FRAMED_GLASS) || placed.getValue(VeneerFramedGlassBlock.AXIS) != Direction.Axis.Z) {
+				throw new AssertionError("Expected upright framed glass facing the player, got " + placed);
+			}
+		});
+		setBlock(sp, pos, Blocks.AIR.defaultBlockState());
+
+		// Looking steeply down (here about 70 degrees, at the floor just ahead) lays it flat as a skylight.
+		sp.getServer().runOnServer(server -> sp.getConnection().getServerPlayer().setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(VeneerRegistry.GRID_FRAMED_GLASS)));
+		context.waitTicks(5);
+		lookAtPoint(context, 0.5, 0.5, 0.5, 1.1);
+		context.waitTick();
+		context.getInput().pressKey(options -> options.keyUse);
+		context.waitTicks(5);
+		BlockPos below = new BlockPos(0, Y, 1);
+		sp.getServer().runOnServer(server -> {
+			BlockState placed = sp.getConnection().getServerLevel().getBlockState(below);
+
+			if (!placed.is(VeneerRegistry.GRID_FRAMED_GLASS) || placed.getValue(VeneerFramedGlassBlock.AXIS) != Direction.Axis.Y) {
+				throw new AssertionError("Expected flat grid framed glass when looking steeply down, got " + placed);
+			}
+		});
+		setBlock(sp, below, Blocks.AIR.defaultBlockState());
+
+		// A wall with windows and framed glass of each kind, and a row of panes with a corner.
+		int z = 26;
+		for (int x = -8; x <= 8; x++) {
+			for (int y = Y; y <= Y + 3; y++) {
+				setBlock(sp, new BlockPos(x, y, z), Blocks.STONE_BRICKS.defaultBlockState());
+			}
+		}
+
+		record Window(int x, int y, Block block, Block frame) { }
+		List<Window> windows = List.of(
+				new Window(-6, Y + 1, VeneerRegistry.FRAMED_WINDOW, Blocks.SPRUCE_PLANKS),
+				new Window(-6, Y + 2, VeneerRegistry.FRAMED_WINDOW, Blocks.SPRUCE_PLANKS),
+				new Window(-5, Y + 1, VeneerRegistry.FRAMED_WINDOW, Blocks.SPRUCE_PLANKS),
+				new Window(-5, Y + 2, VeneerRegistry.FRAMED_WINDOW, Blocks.SPRUCE_PLANKS),
+				new Window(-2, Y + 1, VeneerRegistry.GRID_FRAMED_WINDOW, Blocks.QUARTZ_BLOCK),
+				new Window(-2, Y + 2, VeneerRegistry.GRID_FRAMED_WINDOW, Blocks.QUARTZ_BLOCK),
+				new Window(1, Y + 1, VeneerRegistry.FRAMED_WINDOW, null),
+				new Window(1, Y + 2, VeneerRegistry.GRID_FRAMED_WINDOW, null),
+				new Window(4, Y + 1, VeneerRegistry.GRID_FRAMED_GLASS, Blocks.DARK_OAK_LOG),
+				new Window(5, Y + 1, VeneerRegistry.GRID_FRAMED_GLASS, Blocks.DARK_OAK_LOG),
+				new Window(6, Y + 1, VeneerRegistry.GRID_FRAMED_GLASS, Blocks.DARK_OAK_LOG),
+				new Window(5, Y + 2, VeneerRegistry.FRAMED_GLASS, null)
+		);
+
+		for (Window w : windows) {
+			BlockPos at = new BlockPos(w.x(), w.y(), z);
+			setBlock(sp, at, w.block().defaultBlockState());
+			fill(sp, at, w.frame(), null);
+		}
+
+		// Panes in front of the wall: a two-high run of plain panes and a grid run that turns a corner.
+		for (int i = 0; i < 4; i++) {
+			BlockPos plain = new BlockPos(-6 + i, Y, 14);
+			BlockPos grid = new BlockPos(2 + i, Y, 14);
+			setBlock(sp, plain, VeneerRegistry.FRAMED_WINDOW_PANE.defaultBlockState());
+			setBlock(sp, grid, VeneerRegistry.GRID_FRAMED_WINDOW_PANE.defaultBlockState());
+			setBlock(sp, plain.above(), VeneerRegistry.FRAMED_WINDOW_PANE.defaultBlockState());
+		}
+
+		for (int i = 1; i <= 2; i++) {
+			setBlock(sp, new BlockPos(5, Y, 14 + i), VeneerRegistry.GRID_FRAMED_WINDOW_PANE.defaultBlockState());
+		}
+
+		context.waitTicks(5); // panes connect through neighbour updates
+		for (int i = 0; i < 4; i++) {
+			fill(sp, new BlockPos(-6 + i, Y, 14), Blocks.OAK_PLANKS, null);
+			fill(sp, new BlockPos(-6 + i, Y + 1, 14), Blocks.OAK_PLANKS, null);
+			fill(sp, new BlockPos(2 + i, Y, 14), Blocks.BIRCH_PLANKS, null);
+		}
+
+		for (int i = 1; i <= 2; i++) {
+			fill(sp, new BlockPos(5, Y, 14 + i), Blocks.BIRCH_PLANKS, null);
+		}
+
+		sp.getServer().runOnServer(server -> {
+			BlockState pane = sp.getConnection().getServerLevel().getBlockState(new BlockPos(-5, Y, 14));
+
+			if (!pane.getValue(net.minecraft.world.level.block.IronBarsBlock.EAST) || !pane.getValue(net.minecraft.world.level.block.IronBarsBlock.WEST)) {
+				throw new AssertionError("Window panes in a row should connect, got " + pane);
+			}
+		});
+
+		// Free-standing windows, to see the frame wrap around every face like glass and hide the faces they share.
+		List<Window> loose = List.of(
+				new Window(-11, Y, VeneerRegistry.FRAMED_WINDOW, Blocks.OAK_PLANKS),
+				new Window(-10, Y, VeneerRegistry.GRID_FRAMED_WINDOW, Blocks.SPRUCE_PLANKS),
+				new Window(-9, Y, VeneerRegistry.FRAMED_WINDOW, null),
+				new Window(-10, Y + 1, VeneerRegistry.GRID_FRAMED_WINDOW, null)
+		);
+
+		for (Window w : loose) {
+			BlockPos at = new BlockPos(w.x(), w.y(), 6);
+			setBlock(sp, at, w.block().defaultBlockState());
+			fill(sp, at, w.frame(), null);
+		}
+
+		// Item icons in the hotbar.
+		sp.getServer().runOnServer(server -> {
+			var inventory = sp.getConnection().getServerPlayer().getInventory();
+			List<Block> items = List.of(VeneerRegistry.FRAMED_WINDOW, VeneerRegistry.GRID_FRAMED_WINDOW, VeneerRegistry.FRAMED_WINDOW_PANE,
+					VeneerRegistry.GRID_FRAMED_WINDOW_PANE, VeneerRegistry.FRAMED_GLASS, VeneerRegistry.GRID_FRAMED_GLASS);
+
+			for (int i = 0; i < items.size(); i++) {
+				inventory.setItem(i, new ItemStack(items.get(i)));
+			}
+
+			inventory.setItem(6, ItemStack.EMPTY);
+		});
+		context.runOnClient(client -> client.player.getInventory().setSelectedSlot(6));
+
+		slopeShot(context, sp, "veneer_windows_loose", -6.5, Y + 2, 2.5, 45, 25);
+		slopeShot(context, sp, "veneer_windows_wall", 0.5, Y + 2, 16.5, 0, 5);
+		slopeShot(context, sp, "veneer_windows_wall_closeup", -3.5, Y + 2, 22.5, 0, 10);
+		slopeShot(context, sp, "veneer_windows_panes", 0.5, Y + 2, 9.5, 0, 25);
+		slopeShot(context, sp, "veneer_windows_panes_closeup", -4.5, Y + 2, 11.5, 0, 25);
+		// From inside, looking out through the windows.
+		slopeShot(context, sp, "veneer_windows_inside", 0.5, Y + 1, 29.5, 180, 5);
 	}
 
 	/** Places slopes through real clicks, merges two into a split block, then builds a filled row for screenshots. */

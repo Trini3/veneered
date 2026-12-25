@@ -56,6 +56,14 @@ public final class VeneerRegistry {
 	public static final Block FRAME_BUTTON = register("frame_button", p -> new VeneerButtonBlock(BlockSetType.DEFAULT_WOOD, 30, p), props(Blocks.OAK_BUTTON));
 	public static final Block FRAME_PANE = register("frame_pane", VeneerPaneBlock::new, props(Blocks.OAK_FENCE));
 
+	// Windows and framed glass: glass in a frame that takes on the look of the block put in it.
+	public static final Block FRAMED_WINDOW = register("framed_window", VeneerWindowBlock::plain, props(Blocks.GLASS));
+	public static final Block GRID_FRAMED_WINDOW = register("grid_framed_window", VeneerWindowBlock::grid, props(Blocks.GLASS));
+	public static final Block FRAMED_WINDOW_PANE = register("framed_window_pane", VeneerWindowPaneBlock::plain, props(Blocks.GLASS_PANE));
+	public static final Block GRID_FRAMED_WINDOW_PANE = register("grid_framed_window_pane", VeneerWindowPaneBlock::grid, props(Blocks.GLASS_PANE));
+	public static final Block FRAMED_GLASS = register("framed_glass", VeneerFramedGlassBlock::plain, props(Blocks.GLASS));
+	public static final Block GRID_FRAMED_GLASS = register("grid_framed_glass", VeneerFramedGlassBlock::grid, props(Blocks.GLASS));
+
 	// Checkered frames: two appearances in a 2x2x2 checkerboard (see Checker).
 	public static final Block CHECKERED_FRAME_BLOCK = register("checkered_frame_block", VeneerCheckeredBlock::new, solidProps(Blocks.OAK_PLANKS));
 	public static final Block HALF_CHECKERED_FRAME_BLOCK = register("half_checkered_frame_block", VeneerHalfCheckeredBlock::new, solidProps(Blocks.OAK_PLANKS));
