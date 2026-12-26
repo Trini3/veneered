@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:stonecutting",
+  "ingredient": "veneer:framed_window",
+  "result": {
+    "id": "veneer:framed_glass",
+    "count": 1
+  }
+}
