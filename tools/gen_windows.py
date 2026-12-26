@@ -226,12 +226,11 @@ def main():
             "key": {"S": "minecraft:stick", "G": "minecraft:glass"},
             "result": {"id": f"veneer:{name}", "count": 1},
         })
-        # Window and framed glass turn into each other.
+        # Window and framed glass turn into each other in the stonecutter.
         for result, ingredient in ((glass, name), (name, glass)):
-            write(DATA / f"recipe/{result}{'' if result == glass else '_from_' + glass}.json", {
-                "type": "minecraft:crafting_shapeless",
-                "category": "building",
-                "ingredients": [f"veneer:{ingredient}"],
+            write(DATA / f"recipe/{result}_from_{ingredient}_stonecutting.json", {
+                "type": "minecraft:stonecutting",
+                "ingredient": f"veneer:{ingredient}",
                 "result": {"id": f"veneer:{result}", "count": 1},
             })
         # Panes like vanilla glass panes: 6 in two rows make 16.

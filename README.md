@@ -91,7 +91,7 @@ Requires JDK 25.
 - **8 Frame Panels**: 3 frame blocks in a vertical column (or 2 from the stonecutter).
 - **Framed Window**: 4 sticks in a diamond (above, below, left, right) around 1 glass. **Grid Framed Window**: 4 sticks in the corners around 1 glass.
 - **16 Framed Window Panes** (or grid panes): 6 framed windows (or grid framed windows) in two rows of 3, like vanilla glass panes.
-- **Framed Glass**: 1 framed window (shapeless), and back. **Grid Framed Glass**: 1 grid framed window, and back.
+- **Stonecutter** (windows): 1 framed window → 1 framed glass, 1 grid framed window → 1 grid framed glass, and back the other way.
 - **Crafting table**, vanilla patterns using frame blocks in place of planks: slab (3 → 6), stairs (6 → 4), wall (6 → 6), fence (with sticks, → 3), fence gate (with sticks), door (6 → 3), trapdoor (4 in a 2×2 square → 2), pressure plate (2 → 1), button (1 → 1).
 
 ## Known issues
